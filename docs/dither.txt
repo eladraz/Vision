@@ -1,0 +1,267 @@
+/*
+ * Dithering const values
+ * TODO! Remove this line from here!
+ *
+#define GWS_IMAGE_DITHERING_BITS_RED   (3)
+#define GWS_IMAGE_DITHERING_BITS_GREEN (3)
+#define GWS_IMAGE_DITHERING_BITS_BLUE  (2)
+#define GWS_IMAGE_DITHERING_METRIC     (2)
+/**/
+
+
+    // TODO! Remove these functions.
+    //void convert_8_greyscale();
+    //void convert_8_dithering();
+    void resize(unsigned int width, unsigned int height);
+
+
+/*
+ * void cImage::convert_8_greyscale()
+ *
+ * Create single-channel image with gray-scale only
+ */
+void cImage::convert_8_greyscale()
+{
+    RGBQUAD color;
+    cImage  new_image;
+    BYTE    channel;
+    new_image.createNewImage(this->imageWidth, this->imageHeight, 8);
+
+    /* Optimize code, using bytes addition only */
+    cImage::iterator dst = new_image.begin();
+    cImage::iterator src = this->begin();
+
+    for (unsigned int y = 0; y < this->imageHeight; y++)
+    for (unsigned int x = 0; x < this->imageWidth; x++)
+    {
+        /* Get the right color */
+        (*src).VALUE(color);
+        channel = ((int)color.rgbBlue + (int)color.rgbGreen + (int)color.rgbRed) / 3;
+
+        /* Put the color pixel ID */
+        *dst = channel;
+          
+        dst++;
+        src++;
+    }
+    
+    /* Create palette */
+    for (unsigned int i = 0; i < 256; i++)
+    {
+        new_image.imagePalette[i].rgbBlue  = i;
+        new_image.imagePalette[i].rgbGreen = i;
+        new_image.imagePalette[i].rgbRed   = i;
+    }
+
+    *this = new_image;
+}
+
+
+
+
+
+
+*****************************************
+
+
+
+
+/*
+ * void cImage::convert_8_dithering()
+ *
+ * Create STD-color map
+ * and reduce the number of colors
+ */
+void cImage::convert_8_dithering()
+{
+    cImage       m_temp;
+    BYTE         channel_red, channel_blue, channel_green;
+    BYTE         blue, red, green, final;
+    RGBQUAD      quad;
+    unsigned int i, value_red, value_green, value_blue;
+    BYTE         metrix_red[GWS_IMAGE_DITHERING_METRIC][GWS_IMAGE_DITHERING_METRIC];
+    BYTE         metrix_blue[GWS_IMAGE_DITHERING_METRIC][GWS_IMAGE_DITHERING_METRIC];
+    BYTE         metrix_green[GWS_IMAGE_DITHERING_METRIC][GWS_IMAGE_DITHERING_METRIC];
+
+    /* Prepare the main image */
+    m_temp.createNewImage(imageWidth, imageHeight, 8);
+
+    BYTE add_red   = 255 / ((1 << GWS_IMAGE_DITHERING_BITS_RED)   - 1);  // Palette Table of number of BITS
+    BYTE add_green = 255 / ((1 << GWS_IMAGE_DITHERING_BITS_GREEN) - 1);  // Palette Table of number of BITS
+    BYTE add_blue  = 255 / ((1 << GWS_IMAGE_DITHERING_BITS_BLUE)  - 1);  // Palette Table of number of BITS
+
+    i = 0;
+    for (red = 0;   red   < (1 << GWS_IMAGE_DITHERING_BITS_RED);   red++)
+    for (green = 0; green < (1 << GWS_IMAGE_DITHERING_BITS_GREEN); green++)
+    for (blue = 0;  blue  < (1 << GWS_IMAGE_DITHERING_BITS_BLUE);  blue++)
+    {
+        quad.rgbBlue  = blue * add_blue;
+        quad.rgbGreen = green* add_green;
+        quad.rgbRed   = red  * add_red;
+        m_temp.imagePalette[i++] = quad;
+    }
+
+
+    /* 
+     * Since the qubizem, we store the location
+     * of several of lines together.
+     */
+    cImage::iterator *src; src = new cImage::iterator[GWS_IMAGE_DITHERING_METRIC];
+    cImage::iterator *dst; dst = new cImage::iterator[GWS_IMAGE_DITHERING_METRIC];
+
+    cOS::srand(cOS::time());
+
+
+
+    /* 
+     * Fill-up the output image (m_image)
+     *
+     * The output image is divided into cubes of METRICxMETRIC
+     * So will go over SIZE/METRIC pixel and print the Dithering
+     * matrix over them.
+     */
+    for (unsigned int y = 0; y < (imageHeight / GWS_IMAGE_DITHERING_METRIC);  y++)
+    {
+        /* Increase the lines */
+        for (i = 0; i < GWS_IMAGE_DITHERING_METRIC; i++)
+        {
+            src[i] =        at(0, y*GWS_IMAGE_DITHERING_METRIC + i);
+            dst[i] = m_temp.at(0, y*GWS_IMAGE_DITHERING_METRIC + i);
+        }
+        for (unsigned int x = 0; x < (imageWidth  / GWS_IMAGE_DITHERING_METRIC);  x++)
+        {
+            value_blue = value_red = value_green = 0;
+            /* Compute the average lightning value of SINGLE channel */
+            for (unsigned int y1 = 0; y1 < GWS_IMAGE_DITHERING_METRIC; y1++)
+            for (unsigned int x1 = 0; x1 < GWS_IMAGE_DITHERING_METRIC; x1++)
+            {
+                (*(src[y1])).VALUE(quad);
+                value_blue+=  quad.rgbBlue;
+                value_red+=   quad.rgbRed;
+                value_green+= quad.rgbGreen;
+                src[y1]++;
+            }        
+            channel_red   = (BYTE)(value_red   / (GWS_IMAGE_DITHERING_METRIC*GWS_IMAGE_DITHERING_METRIC));
+            channel_green = (BYTE)(value_green / (GWS_IMAGE_DITHERING_METRIC*GWS_IMAGE_DITHERING_METRIC));
+            channel_blue  = (BYTE)(value_blue  / (GWS_IMAGE_DITHERING_METRIC*GWS_IMAGE_DITHERING_METRIC));
+
+            /* Create the lightning matrix, WITH DITHERING */
+            for (unsigned int y2 = 0; y2 < GWS_IMAGE_DITHERING_METRIC; y2++)
+            for (unsigned int x2 = 0; x2 < GWS_IMAGE_DITHERING_METRIC; x2++)
+            {
+                metrix_red[y2][x2] = (1 << GWS_IMAGE_DITHERING_BITS_RED) - 1;  // Max BIT value of the pixel
+                metrix_blue[y2][x2] = (1 << GWS_IMAGE_DITHERING_BITS_BLUE) - 1;  // Max BIT value of the pixel
+                metrix_green[y2][x2] = (1 << GWS_IMAGE_DITHERING_BITS_GREEN) - 1;  // Max BIT value of the pixel
+            }
+            
+            /* Reduce the lightning */
+            value_red   = ((1 << GWS_IMAGE_DITHERING_BITS_RED  ) - 1) * GWS_IMAGE_DITHERING_METRIC * GWS_IMAGE_DITHERING_METRIC;
+            value_blue  = ((1 << GWS_IMAGE_DITHERING_BITS_BLUE ) - 1) * GWS_IMAGE_DITHERING_METRIC * GWS_IMAGE_DITHERING_METRIC;
+            value_green = ((1 << GWS_IMAGE_DITHERING_BITS_GREEN) - 1) * GWS_IMAGE_DITHERING_METRIC * GWS_IMAGE_DITHERING_METRIC;
+
+            channel_green = (channel_green * value_green) >> 8;  // Convert from 8bit channel into BITS*METRIC channel       
+            channel_blue  = (channel_blue  * value_blue ) >> 8;  // Convert from 8bit channel into BITS*METRIC channel       
+            channel_red   = (channel_red   * value_red  ) >> 8;  // Convert from 8bit channel into BITS*METRIC channel       
+
+            value_green = value_green - channel_green;           // Dithering, random reduce values for the matrix
+            value_blue  = value_blue  - channel_blue;            // Dithering, random reduce values for the matrix
+            value_red   = value_red   - channel_red;             // Dithering, random reduce values for the matrix
+
+            /* Create BLUE dithering */
+            for (i = 0; i < value_blue; i++)
+            {
+                unsigned int w = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+                unsigned int h = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+
+                while (metrix_blue[w][h] == 0)
+                {
+                    w = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                    h = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                }
+                metrix_blue[w][h]--;
+            }
+            /* Create RED dithering */
+            for (i = 0; i < value_red; i++)
+            {
+                unsigned int w = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+                unsigned int h = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+
+                while (metrix_red[w][h] == 0)
+                {
+                    w = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                    h = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                }
+                metrix_red[w][h]--;
+            }
+            /* Create GREEN dithering */
+            for (i = 0; i < value_green; i++)
+            {
+                unsigned int w = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+                unsigned int h = cOS::rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC - 1)) - 1);
+
+                while (metrix_green[w][h] == 0)
+                {
+                    w = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                    h = rand() & ((1 << (GWS_IMAGE_DITHERING_METRIC-1)) - 1);
+                }
+                metrix_green[w][h]--;
+            }
+
+
+
+            /* Print the matrix on the screen */
+            for (unsigned int y3 = 0; y3 < GWS_IMAGE_DITHERING_METRIC; y3++)
+            for (unsigned int x3 = 0; x3 < GWS_IMAGE_DITHERING_METRIC; x3++)
+            {
+                final = metrix_red[y3][x3];   final<<= GWS_IMAGE_DITHERING_BITS_GREEN;                
+                final+= metrix_green[y3][x3]; final<<= GWS_IMAGE_DITHERING_BITS_BLUE;
+                final+= metrix_blue[y3][x3];
+
+                (*(dst[y3])) = final;
+                dst[y3]++;
+            }
+        }        
+    }
+
+    delete [] src;
+    delete [] dst;
+
+    *this = m_temp;
+}
+
+
+
+
+*********************************************************************
+
+
+/*
+ * void cImage::resize(unsigned int width, unsigned int height)
+ *
+ * Enlarge the picture, (without any kind of anti-alias).
+ */
+void cImage::resize(unsigned int width, unsigned int height)
+{    
+    cImage temp;
+    temp.createNewImage(width, height, imageDepth);
+    temp.imagePalette = this->imagePalette;
+    unsigned int value;
+    unsigned int src_x = 0, src_y = 0;
+    unsigned int old_x = 0, old_y = 0;
+
+    cImage::iterator dst = temp.begin();
+
+
+    for (unsigned int y = 0; y < height; y++)
+    {
+        for (unsigned int x = 0; x < width;  x++)
+        {
+            value = getPixel((x * imageWidth) / width, (y * imageHeight) / height);
+
+            *dst  = value;
+            ++dst;
+        }
+    }
+
+    *this = temp;
+}

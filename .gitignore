@@ -1,0 +1,17 @@
+/out/
+/build/
+/tests/out/
+/tests/build/
+.DS_Store
+*.user
+*.suo
+*.ncb
+*.sdf
+*.opensdf
+.vs/
+/x64/
+/Win32/
+/Debug/
+/Release/
+compile_commands.json
+.cache/

@@ -1,0 +1,236 @@
+name: CI
+
+# All jobs use GitHub-hosted standard runners, which are free for public
+# repositories.
+#
+# Vision and xStl are checked out side by side (Vision/ and xStl/ under the workspace),
+# because Vision links against the xStl library built from its own tree.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cmake:
+    name: CMake ${{ matrix.os }} ${{ matrix.cc }} ${{ matrix.build_type }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        build_type: [Debug, Release]
+        cc: [default]
+        include:
+          # Linux x64 with both compilers
+          - os: ubuntu-latest
+            build_type: Debug
+            cc: clang
+          - os: ubuntu-latest
+            build_type: Release
+            cc: clang
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: Vision
+
+      # Turn compiler and linker errors into annotations (.github/problem-matchers)
+      - name: Register problem matchers
+        run: echo "::add-matcher::Vision/.github/problem-matchers/compilers.json"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: eladraz/xStl
+          path: xStl
+
+      - name: Select clang
+        if: matrix.cc == 'clang'
+        run: |
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "CXX=clang++" >> "$GITHUB_ENV"
+
+      - name: Build xStl
+        run: |
+          cmake -S xStl -B xStl/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          cmake --build xStl/build -j 4
+
+      - name: Build Vision library
+        run: |
+          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake --build Vision/build -j 4
+
+      - name: Build tests
+        run: |
+          cmake -S Vision/tests -B Vision/tests/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake --build Vision/tests/build -j 4
+
+      # Pass/fail is the final 'OK!' line plus the exit code. 'Trace: CHECK FAILED'
+      # lines are expected: they come from tests which trigger assertions on purpose.
+      - name: Run tests
+        working-directory: Vision/tests
+        run: ./out/bin/vision_tests
+
+  msbuild-windows:
+    name: MSBuild windows ${{ matrix.platform }} ${{ matrix.configuration }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [Win32, x64]
+        configuration: [Debug, Release]
+    env:
+      # The Visual Studio projects locate sources and headers through these paths
+      XSTL_PATH: ${{ github.workspace }}/xStl
+      VISION_PATH: ${{ github.workspace }}/Vision
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: Vision
+
+      # Turn compiler and linker errors into annotations (.github/problem-matchers)
+      - name: Register problem matchers
+        run: echo "::add-matcher::Vision/.github/problem-matchers/compilers.json"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: eladraz/xStl
+          path: xStl
+
+      - uses: microsoft/setup-msbuild@v2
+
+      # The projects target the VS2013 toolset (v120), which the runner does not
+      # have, so build with the installed v143 toolset instead.
+      - name: Build xStl
+        run: >
+          msbuild xStl/xStl.sln -m
+          /p:Configuration=${{ matrix.configuration }}
+          /p:Platform=${{ matrix.platform }}
+          /p:PlatformToolset=v143
+          /p:WindowsTargetPlatformVersion=10.0
+
+      - name: Build Vision
+        run: >
+          msbuild Vision/Vision.sln -m
+          /p:Configuration=${{ matrix.configuration }}
+          /p:Platform=${{ matrix.platform }}
+          /p:PlatformToolset=v143
+          /p:WindowsTargetPlatformVersion=10.0
+
+      - name: Run tests
+        shell: pwsh
+        working-directory: Vision/tests
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter VisionTests.exe -Path . | Select-Object -First 1
+          if (-not $exe) { throw "VisionTests.exe not found" }
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  cmake-windows:
+    name: CMake windows ${{ matrix.arch }} ${{ matrix.build_type }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [Win32, x64]
+        build_type: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: Vision
+
+      # Turn compiler and linker errors into annotations (.github/problem-matchers)
+      - name: Register problem matchers
+        run: echo "::add-matcher::Vision/.github/problem-matchers/compilers.json"
+
+      - uses: actions/checkout@v5
+        with:
+          repository: eladraz/xStl
+          path: xStl
+
+      # Visual Studio is a multi-config generator, so the configuration is chosen at build time.
+      # It also appends the configuration name to xStl's out/lib; keep it flat instead, as
+      # Vision looks for the library in xStl/out/lib.
+      # xStl's CMake defines XSTL_UNICODE but not UNICODE on Windows, so its Win32 calls would
+      # resolve to the ANSI API; define UNICODE as xStl.vcxproj does. It also passes GCC-only
+      # flags (-Wall -fPIC -Wno-write-strings, -ggdb) that cl rejects, so drop them first. Only the
+      # static library is needed (the xStlcm DLL would also need ws2_32).
+      - name: Build xStl
+        run: |
+          (Get-Content xStl/CMakeLists.txt) -replace ' -Wall -fPIC  -Wno-write-strings', '' -replace ' -ggdb -DDEBUG', ' -DDEBUG' | Set-Content xStl/CMakeLists.txt
+          cmake -S xStl -B xStl/build -A ${{ matrix.arch }} "-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /EHsc /DUNICODE /D_UNICODE" "-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /DUNICODE /D_UNICODE" -DCMAKE_ARCHIVE_OUTPUT_DIRECTORY_${{ matrix.build_type == 'Debug' && 'DEBUG' || 'RELEASE' }}=${{ github.workspace }}/xStl/out/lib
+          cmake --build xStl/build --config ${{ matrix.build_type }} --target xStlcm_static -j 4
+
+      - name: Build Vision library
+        run: |
+          cmake -S Vision -B Vision/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake --build Vision/build --config ${{ matrix.build_type }} -j 4
+
+  coverity:
+    name: Coverity Scan
+    # Coverity Scan is free for open-source projects. It runs on pushes to master
+    # only, and only when the COVERITY_SCAN_TOKEN repository secret is set.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master' && github.repository == 'eladraz/Vision'
+    runs-on: ubuntu-latest
+    env:
+      COVERITY_SCAN_TOKEN: ${{ secrets.COVERITY_SCAN_TOKEN }}
+      COVERITY_PROJECT: eladraz/Vision
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: Vision
+
+      - uses: actions/checkout@v5
+        with:
+          repository: eladraz/xStl
+          path: xStl
+
+      - name: Check token
+        id: token
+        run: |
+          if [ -z "$COVERITY_SCAN_TOKEN" ]; then
+            echo "COVERITY_SCAN_TOKEN is not set; skipping Coverity Scan"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # xStl is a dependency, so it is built outside cov-build and not analyzed
+      - name: Build xStl
+        if: steps.token.outputs.present == 'true'
+        run: |
+          cmake -S xStl -B xStl/build -DCMAKE_BUILD_TYPE=Debug
+          cmake --build xStl/build -j 4
+
+      - name: Download Coverity build tool
+        if: steps.token.outputs.present == 'true'
+        run: |
+          curl -fsSL -o cov-analysis.tgz \
+            --form project="$COVERITY_PROJECT" --form token="$COVERITY_SCAN_TOKEN" \
+            https://scan.coverity.com/download/cxx/linux64
+          mkdir cov-analysis
+          tar xzf cov-analysis.tgz --strip-components=1 -C cov-analysis
+
+      - name: Build with cov-build
+        if: steps.token.outputs.present == 'true'
+        run: |
+          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=Debug -DXSTL_PATH=${{ github.workspace }}/xStl
+          ./cov-analysis/bin/cov-build --dir cov-int cmake --build Vision/build -j 4
+
+      - name: Submit to Coverity Scan
+        if: steps.token.outputs.present == 'true'
+        run: |
+          tar czf Vision.tgz cov-int
+          curl -fsS \
+            --form token="$COVERITY_SCAN_TOKEN" \
+            --form email=e@eladraz.com \
+            --form file=@Vision.tgz \
+            --form version="${GITHUB_SHA}" \
+            --form description="Vision builds from GitHub Actions" \
+            "https://scan.coverity.com/builds?project=$(printf %s "$COVERITY_PROJECT" | sed 's|/|%2F|')"

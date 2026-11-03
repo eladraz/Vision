@@ -1,0 +1,51 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "gcc-clang-error",
+      "pattern": [
+        {
+          "regexp": "^(.+?):(\\d+):(\\d+):\\s+(?:fatal\\s+)?(error):\\s+(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "message": 5
+        }
+      ]
+    },
+    {
+      "owner": "ld-error",
+      "pattern": [
+        {
+          "regexp": "^(.*(?:undefined reference to|Undefined symbols for architecture|ld: error:).*)$",
+          "message": 1
+        }
+      ]
+    },
+    {
+      "owner": "msvc-error",
+      "pattern": [
+        {
+          "regexp": "^(?:\\s*\\d+>)?([^\\s].*?)\\((\\d+)(?:,(\\d+))?\\)\\s*:\\s+(?:fatal\\s+)?(error)\\s+(\\w+\\d+)\\s*:\\s*(.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      ]
+    },
+    {
+      "owner": "msvc-tool-error",
+      "pattern": [
+        {
+          "regexp": "^(?:\\s*\\d+>)?(.*\\s(error)\\s+((?:LNK|MSB|D|C)\\d+)\\s*:.*)$",
+          "message": 1,
+          "severity": 2,
+          "code": 3
+        }
+      ]
+    }
+  ]
+}

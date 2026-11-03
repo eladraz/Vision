@@ -1,0 +1,119 @@
+cmake_minimum_required (VERSION 3.16...3.31)
+project (Vision)
+set (Vision_VERSION_MAJOR 1)
+set (Vision_VERSION_MINOR 0)
+
+set(CMAKE_CXX_STANDARD 11)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out/lib)
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out/lib)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/out/bin)
+# Multi-config generators (Visual Studio, Xcode) append the configuration name to
+# the directories above. Keep the flat out/lib and out/bin layout for every
+# configuration, so the tests find the library in one place.
+foreach(_config ${CMAKE_CONFIGURATION_TYPES})
+	string(TOUPPER ${_config} _config)
+	set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY_${_config} ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY})
+	set(CMAKE_LIBRARY_OUTPUT_DIRECTORY_${_config} ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
+	set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${_config} ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+endforeach()
+
+# Multi-config generators (Visual Studio) select the configuration at build time.
+if(CMAKE_CONFIGURATION_TYPES)
+	# Nothing to do
+elseif(NOT CMAKE_BUILD_TYPE)
+	message(WARNING "cmake was executed without specifying a build type, run cmake -DCMAKE_BUILD_TYPE=Release for release build")
+	set(CMAKE_BUILD_TYPE Debug)
+endif()
+
+# Warnings and debug flags. MSVC does not understand the GCC/Clang switches.
+if(MSVC)
+	set(VISION_WARN_FLAGS "/W3")
+	set(VISION_DEBUG_FLAGS "")
+else()
+	set(VISION_WARN_FLAGS "-Wall -Wno-write-strings")
+	if(NOT WIN32)
+		set(VISION_WARN_FLAGS "${VISION_WARN_FLAGS} -fPIC")
+	endif()
+	set(VISION_DEBUG_FLAGS "")
+	if(CMAKE_BUILD_TYPE MATCHES Debug)
+		set(VISION_DEBUG_FLAGS "-ggdb -DDEBUG")
+	endif()
+	if(CMAKE_BUILD_TYPE MATCHES RelWithDebInfo)
+		set(VISION_DEBUG_FLAGS "-g")
+	endif()
+endif()
+
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VISION_WARN_FLAGS} ${VISION_DEBUG_FLAGS}")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${VISION_WARN_FLAGS} ${VISION_DEBUG_FLAGS}")
+
+# Locate xStl: -DXSTL_PATH=..., else the XSTL_PATH environment variable, else ../xStl.
+if(NOT XSTL_PATH)
+	if(NOT "$ENV{XSTL_PATH}" STREQUAL "")
+		set(XSTL_PATH "$ENV{XSTL_PATH}")
+	else()
+		set(XSTL_PATH "${CMAKE_SOURCE_DIR}/../xStl")
+	endif()
+endif()
+get_filename_component(XSTL_PATH "${XSTL_PATH}" ABSOLUTE)
+
+option(XSTL_BUILD_FROM_SOURCE "Build xStl from XSTL_PATH when its prebuilt library is missing" OFF)
+option(VISION_BUILD_SHARED "Also build the shared library Visioncm (not available on Windows)" ON)
+
+list(APPEND VISION_LIB_FILES
+	Source/Vision/ImageUtils.cpp
+	Source/Vision/Layer.cpp
+	Source/Vision/LayerFilter.cpp
+	Source/Vision/LayerObject.cpp
+	Source/Vision/filters/GaussianFilter.cpp
+	Source/Vision/filters/MergeFilter.cpp
+	Source/Vision/image/image.cpp
+	Source/Vision/image/imageBmp.cpp
+	Source/Vision/image/imageGif.cpp
+)
+
+# Source/Vision/visionPrecompiled.cpp is not built: it only exists for the precompiled header.
+
+if(UNIX)
+	set(CMAKE_MACOSX_RPATH 1)
+	add_definitions(-DLINUX)
+endif()
+if(WIN32)
+	add_definitions(-DWIN32)
+	add_definitions(-DUNICODE)
+endif()
+
+add_definitions(-DXSTL_UNICODE)
+add_definitions(-D_UNICODE)
+
+include_directories(${XSTL_PATH}/Include)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
+
+find_package(Threads)
+
+# Link against the prebuilt xStl library (build xStl first, see build.sh).
+find_library(VISION_XSTL_LIB xStlcm_static PATHS "${XSTL_PATH}/out/lib" NO_DEFAULT_PATH)
+if(NOT VISION_XSTL_LIB)
+	find_library(VISION_XSTL_LIB xStlcm PATHS "${XSTL_PATH}/out/lib" NO_DEFAULT_PATH)
+endif()
+
+if(VISION_XSTL_LIB)
+	set(VISION_XSTL_DEP "${VISION_XSTL_LIB}")
+elseif(XSTL_BUILD_FROM_SOURCE)
+	# The xStl CMakeLists writes to ${XSTL_PATH}/out, the same place the prebuilt library is looked up.
+	add_subdirectory(${XSTL_PATH} xstl)
+	set(VISION_XSTL_DEP xStlcm_static)
+else()
+	message(FATAL_ERROR "xStl library not found in ${XSTL_PATH}/out/lib. Build xStl first "
+		"(cmake -S ${XSTL_PATH} -B ${XSTL_PATH}/build && cmake --build ${XSTL_PATH}/build), "
+		"or pass -DXSTL_PATH=<xStl root>, or -DXSTL_BUILD_FROM_SOURCE=ON.")
+endif()
+
+add_library(Visioncm_static STATIC ${VISION_LIB_FILES})
+target_link_libraries(Visioncm_static PUBLIC ${VISION_XSTL_DEP} ${CMAKE_THREAD_LIBS_INIT})
+
+if(VISION_BUILD_SHARED AND NOT WIN32)
+	add_library(Visioncm SHARED ${VISION_LIB_FILES})
+	target_link_libraries(Visioncm PUBLIC ${VISION_XSTL_DEP} ${CMAKE_THREAD_LIBS_INIT})
+endif()

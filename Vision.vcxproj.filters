@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Source Files">
+      <UniqueIdentifier>{0AD4FA25-AF56-4390-AAD4-61D80EF96438}</UniqueIdentifier>
+      <Extensions>cpp;c;cxx;def;odl;idl;hpj;bat;asm</Extensions>
+    </Filter>
+    <Filter Include="Source Files\Vision">
+      <UniqueIdentifier>{89446826-E984-403A-927B-308736574E4E}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\Vision\filters">
+      <UniqueIdentifier>{8A6BC185-41C3-42AB-81CB-C0D5872A5F35}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Source Files\Vision\image">
+      <UniqueIdentifier>{43B61641-D53B-43A0-9B33-A4D182CEAFEA}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files">
+      <UniqueIdentifier>{7ADDC3DD-CBA1-4D54-9830-918DCCD5BD08}</UniqueIdentifier>
+      <Extensions>h;hpp;hxx;hm;inl;inc</Extensions>
+    </Filter>
+    <Filter Include="Header Files\Vision">
+      <UniqueIdentifier>{CA3F45B7-0985-4EFB-BF4B-52C13C8C43AB}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\Vision\filters">
+      <UniqueIdentifier>{D063711A-92FB-4469-BB60-8297D029A704}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\Vision\image">
+      <UniqueIdentifier>{394F3BA9-A02A-40A2-800A-0DF2E92E8D51}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\ImageUtils.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\Layer.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\LayerFilter.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\LayerObject.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\filters\GaussianFilter.cpp">
+      <Filter>Source Files\Vision\filters</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\filters\MergeFilter.cpp">
+      <Filter>Source Files\Vision\filters</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\image.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageBmp.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\ImageUtils.h">
+      <Filter>Header Files\Vision</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\Layer.h">
+      <Filter>Header Files\Vision</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\LayerFilter.h">
+      <Filter>Header Files\Vision</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\LayerObject.h">
+      <Filter>Header Files\Vision</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\filters\GaussianFilter.h">
+      <Filter>Header Files\Vision\filters</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\filters\MergeFilter.h">
+      <Filter>Header Files\Vision\filters</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\image.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageBmp.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h">
+      <Filter>Header Files\Vision</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
