@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2007, Elad Raz. All rights reserved.
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -190,7 +190,7 @@ cImage::cImage()
     imageHeight       = 0;
     imageDepth        = 0;
     imageBitsPerPixel = 0;
-    imageCompression  = GwsImageSpec::ImageCompressionNone;
+    imageCompression  = cImageSpec::ImageCompressionNone;
     imageBytePerLine  = 0;
     imageDirection    = false;
     palRedMask        = 0;   palRedShrCount   = 0;
@@ -215,7 +215,7 @@ const uint8* cImage::getLine(uint32 y) const
 
 pixelFormat cImage::getPixel(uint32 x, uint32 y) const
 {
-    CHECK(this->imageCompression == GwsImageSpec::ImageCompressionNone);
+    CHECK(this->imageCompression == cImageSpec::ImageCompressionNone);
     CHECK(x < imageWidth);
     CHECK(y < imageHeight);
 
@@ -257,7 +257,7 @@ void cImage::translatePixel(pixelFormat value, color& rgba) const
 
 void cImage::putPixel(uint32 x, uint32 y, pixelFormat value)
 {
-    CHECK(this->imageCompression == GwsImageSpec::ImageCompressionNone);
+    CHECK(this->imageCompression == cImageSpec::ImageCompressionNone);
     CHECK(x < imageWidth);
     CHECK(y < imageHeight);
 
@@ -297,7 +297,7 @@ void cImage::putPixel(uint32 x, uint32 y, const color& rgba)
 
 void cImage::resize(uint32 newWidth, uint32 newHeight)
 {
-    CHECK(imageCompression == GwsImageSpec::ImageCompressionNone);
+    CHECK(imageCompression == cImageSpec::ImageCompressionNone);
     CHECK(imageBitsPerPixel != 0);
     CHECK((newWidth == 0) || (newHeight == 0) ||
           ((imageWidth > 0) && (imageHeight > 0)));
@@ -379,7 +379,7 @@ void cImage::createNewImage(uint32 width, uint32 height, uint8 depth,
     this->imageHeight       = height;
     this->imageDepth        = depth;
     this->imageBitsPerPixel = depth;
-    this->imageCompression  = GwsImageSpec::ImageCompressionNone;
+    this->imageCompression  = cImageSpec::ImageCompressionNone;
     this->imageBytePerLine  = (uint32)bytePerLine;
 
     // Assume normal direction. Only DIB pictures have this convention!

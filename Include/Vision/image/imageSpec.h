@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2007, Elad Raz. All rights reserved.
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -71,13 +71,13 @@ typedef struct {
 
 
 /*
- * GwsImageSpec
+ * cImageSpec
  *
  * Declaration of the global picture data structure. All the parameters needed
  * to describe the content of all available (non-compressed and compressed)
  * pictures.
  */
-class GwsImageSpec
+class cImageSpec
 {
 public:
     /*
@@ -94,8 +94,8 @@ public:
         ImageCompressionJPG = 2,
         // There is LZW compression
         ImageCompressionLZW = 3
-    } GwsFormat;
-    GwsFormat imageCompression;
+    } CompressionFormat;
+    CompressionFormat imageCompression;
 
     // Image attributes
     uint32 imageWidth;           /* Number of pixels per line  */

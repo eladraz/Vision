@@ -14,7 +14,7 @@ instead of the C++ standard library):
 * `cLayer`/`cLayerObject`: 8 bit channels, and `cImageUtilities` to split/build gray-scale and RGB images.
 * Filters: `cMergeFilter` (alpha merge of two layers with masks) and `cGaussianFilter` (5x5 blur).
 
-It is the image library of the [GWS](https://github.com/eladraz/GWS) GUI toolkit: `xStl <- Vision <- GWS`.
+It is a portable image library built on xStl: `xStl <- Vision`.
 
 How to Build
 ============

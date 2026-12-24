@@ -8,7 +8,7 @@ Vision is a portable C++ image library (2002-2007, modernized in 2026) on top of
 xStl's conventions (read `../xStl/CLAUDE.md`): no C++ standard library or libc, `c` class prefix, camelCase,
 `XSTL_TRY`/`XSTL_THROW`, `CHECK`/`ASSERT`, LF line endings, BSD license block plus an
 `Author: Elad Raz <e@eladraz.com>` description block in every file, and every `.cpp` includes
-`Vision/visionPrecompiled.h` first. Vision depends only on xStl; GWS (`../GWS`) depends on Vision.
+`Vision/visionPrecompiled.h` first. Vision depends only on xStl.
 
 ## Build
 
@@ -31,7 +31,7 @@ sensitive. Linux GCC needs an xStl with the `data/list.h` begin()/end() fix.
 ## Architecture
 
 - `image/imageSpec.h`: `pixelFormat` (packed pixel), `channelFormat`, `color` (blue, green, red, alpha) and
-  `GwsImageSpec`, the image description (`imageWidth`, `imageHeight`, `imageBitsPerPixel`, `imageBytePerLine`,
+  `cImageSpec`, the image description (`imageWidth`, `imageHeight`, `imageBitsPerPixel`, `imageBytePerLine`,
   `imageDirection` (true = bottom-up rows, as in BMP), `imagePalette`, `imageBits`).
 - `image/image.h`: `cImage` (pixel access for every depth, iterators that always walk top-down, `resize`).
   `imageBmp.h`/`imageGif.h`: `cBMPImage`, `cGIFImage` (stream based, `basicInput`/`basicOutput`).
