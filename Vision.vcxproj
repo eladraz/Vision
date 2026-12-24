@@ -163,6 +163,7 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterFill.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterComposite.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterGlyph.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterTrapezoid.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPalette.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterLine.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterStroke.cpp" />
@@ -198,6 +199,7 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterFill.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterComposite.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterGlyph.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTrapezoid.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterPalette.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCodec.h" />

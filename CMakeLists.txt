@@ -86,6 +86,7 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterFill.cpp
 	Source/Vision/raster/rasterComposite.cpp
 	Source/Vision/raster/rasterGlyph.cpp
+	Source/Vision/raster/rasterTrapezoid.cpp
 	Source/Vision/raster/rasterPalette.cpp
 	Source/Vision/font/fontBitmap.cpp
 	Source/Vision/font/fontLoader.cpp
