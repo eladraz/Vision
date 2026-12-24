@@ -83,6 +83,8 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterCodecBmpWrite.cpp
 	Source/Vision/raster/rasterCodecBmp.cpp
 	Source/Vision/raster/rasterCodecRle.cpp
+	Source/Vision/raster/rasterFill.cpp
+	Source/Vision/raster/rasterPalette.cpp
 )
 
 # Source/Vision/visionPrecompiled.cpp is not built: it only exists for the precompiled header.
