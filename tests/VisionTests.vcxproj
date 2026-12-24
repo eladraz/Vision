@@ -173,6 +173,7 @@
     <ClCompile Include="test_rasterApi.cpp" />
     <ClCompile Include="test_rasterSurface.cpp" />
     <ClCompile Include="test_rasterOps.cpp" />
+    <ClCompile Include="test_rasterRegion.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="tests.h" />
