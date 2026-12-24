@@ -85,6 +85,16 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterCodecRle.cpp
 	Source/Vision/raster/rasterFill.cpp
 	Source/Vision/raster/rasterPalette.cpp
+	Source/Vision/font/fontBitmap.cpp
+	Source/Vision/font/fontLoader.cpp
+	Source/Vision/font/fontPcf.cpp
+	Source/Vision/font/fontInflate.cpp
+	Source/Vision/font/fontInstance.cpp
+	Source/Vision/font/fontBuiltin.cpp
+	Source/Vision/font/fontCatalog.cpp
+	Source/Vision/font/fontMatch.cpp
+	Source/Vision/font/fontText.cpp
+	Source/Vision/font/fontDrawText.cpp
 )
 
 # Source/Vision/visionPrecompiled.cpp is not built: it only exists for the precompiled header.

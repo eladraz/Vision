@@ -17,6 +17,9 @@
     <Filter Include="Source Files\Vision\raster">
       <UniqueIdentifier>{7c1d0e52-5a3b-4f0e-9d21-6b8e2a4f1c10}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\Vision\font">
+      <UniqueIdentifier>{fcbcf579-e370-5bcc-9a3d-43b77529d55b}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Header Files">
       <UniqueIdentifier>{7ADDC3DD-CBA1-4D54-9830-918DCCD5BD08}</UniqueIdentifier>
       <Extensions>h;hpp;hxx;hm;inl;inc</Extensions>
@@ -26,6 +29,9 @@
     </Filter>
     <Filter Include="Header Files\Vision\filters">
       <UniqueIdentifier>{D063711A-92FB-4469-BB60-8297D029A704}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\Vision\font">
+      <UniqueIdentifier>{0b1420a8-74ae-502b-8e8c-6845eafafa1e}</UniqueIdentifier>
     </Filter>
     <Filter Include="Header Files\Vision\image">
       <UniqueIdentifier>{394F3BA9-A02A-40A2-800A-0DF2E92E8D51}</UniqueIdentifier>
@@ -133,6 +139,24 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageBmp.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontBitmap.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontCatalog.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontInstance.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontLoader.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontText.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontTypes.h">
+      <Filter>Header Files\Vision\font</Filter>
+    </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
@@ -177,5 +201,58 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h">
       <Filter>Header Files\Vision</Filter>
     </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBitmap.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\font\fontInternal.h">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontLoader.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontPcf.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInflate.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInstance.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBuiltin.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontCatalog.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontMatch.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontText.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontDrawText.cpp">
+      <Filter>Source Files\Vision\font</Filter>
+    </ClCompile>
   </ItemGroup>
 </Project>

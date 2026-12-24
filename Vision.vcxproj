@@ -182,6 +182,12 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\filters\MergeFilter.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\image.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageBmp.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontBitmap.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontCatalog.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontInstance.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontLoader.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontText.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontTypes.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h" />
@@ -206,4 +212,35 @@
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBitmap.cpp" />
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\font\fontInternal.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontLoader.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontPcf.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInflate.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInstance.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBuiltin.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontCatalog.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontMatch.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontText.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontDrawText.cpp" />
+  </ItemGroup>
 </Project>

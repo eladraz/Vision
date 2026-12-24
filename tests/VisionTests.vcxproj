@@ -165,6 +165,7 @@
     <ClCompile Include="tests.cpp" />
     <ClCompile Include="test_bmp.cpp" />
     <ClCompile Include="test_filters.cpp" />
+    <ClCompile Include="test_fontApi.cpp" />
     <ClCompile Include="test_gif.cpp" />
     <ClCompile Include="test_image.cpp" />
     <ClCompile Include="test_imageUtils.cpp" />
@@ -180,6 +181,12 @@
     <ClCompile Include="test_rasterPalette.cpp" />
     <ClCompile Include="test_rasterLine.cpp" />
     <ClCompile Include="test_rasterCodec.cpp" />
+    <ClCompile Include="test_fontReal.cpp" />
+    <ClCompile Include="test_fontText.cpp" />
+    <ClCompile Include="test_fontCatalog.cpp" />
+    <ClCompile Include="test_fontInstance.cpp" />
+    <ClCompile Include="test_fontLoader.cpp" />
+    <ClCompile Include="test_fontBitmap.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="tests.h" />

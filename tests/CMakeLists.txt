@@ -91,6 +91,7 @@ add_executable(vision_tests
     tests.cpp
     test_bmp.cpp
     test_filters.cpp
+    test_fontApi.cpp
     test_gif.cpp
     test_image.cpp
     test_imageUtils.cpp
@@ -105,7 +106,13 @@ add_executable(vision_tests
     test_rasterLine.cpp
     test_rasterCodec.cpp
     test_rasterFill.cpp
-    test_rasterPalette.cpp)
+    test_rasterPalette.cpp
+    test_fontBitmap.cpp
+    test_fontLoader.cpp
+    test_fontInstance.cpp
+    test_fontCatalog.cpp
+    test_fontText.cpp
+    test_fontReal.cpp)
 target_link_libraries(vision_tests ${VISION_LIB} ${XSTL_LIB} ${CMAKE_THREAD_LIBS_INIT})
 
 # The tests read data/... relative to this directory.
