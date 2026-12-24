@@ -176,6 +176,7 @@
     <ClCompile Include="test_rasterRegion.cpp" />
     <ClCompile Include="test_rasterShape.cpp" />
     <ClCompile Include="test_rasterLine.cpp" />
+    <ClCompile Include="test_rasterCodec.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="tests.h" />

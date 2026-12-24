@@ -161,6 +161,10 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterLine.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterStroke.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterSurface.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecIco.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecBmpWrite.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecBmp.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecRle.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -179,6 +183,8 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterShape.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCodec.h" />
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecInternal.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterLine.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTypes.h" />
     <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h" />

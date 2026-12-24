@@ -80,6 +80,18 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterSurface.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecIco.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecBmpWrite.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecBmp.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecRle.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
       <Filter>Source Files\Vision</Filter>
     </ClCompile>
@@ -127,6 +139,12 @@
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCodec.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecInternal.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterLine.h">
