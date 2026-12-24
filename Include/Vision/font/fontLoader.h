@@ -35,7 +35,7 @@
 /*
  * fontLoader.h
  *
- * Reads X11 bitmap font files into a cBitmapFont: BDF text, PCF binary (every
+ * Reads X bitmap font files into a cBitmapFont: BDF text, PCF binary (every
  * byte order, bit order, glyph padding and scan unit of the format), and the
  * gzip wrapper of both (the usual fonts are installed as *.pcf.gz): the loader
  * contains its own small inflate, so there is no zlib dependency. The format

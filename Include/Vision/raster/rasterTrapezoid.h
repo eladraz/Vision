@@ -37,9 +37,9 @@
  * rasterTrapezoid.h
  *
  * Coverage rasterizer for RENDER trapezoids, triangles, triangle strips and fans
- * The sampling model is the one of pixman's 8-bit rasterizer,
- * as calibrated against the Xvfb AddTraps oracle (see the constants below and the
- * test table). It is written from the model, not from pixman's source.
+ * The sampling model is the one of the reference's 8-bit rasterizer,
+ * as calibrated against the reference AddTraps output (see the constants below and the
+ * test table). It is written from the model, not from the reference's source.
  *
  * Model (8-bit coverage, A8 masks):
  *  - A pixel row is sampled by RASTER_TRAP_SUBLINES = 15 sub-scanlines. Sub-scanline
@@ -57,22 +57,22 @@
  *        only the right edge inside     -> (ov * 17 + 0x8000) >> 16
  *        both edges inside the column   -> (ov * 17 + 0x8000) >> 16
  *    (the left-edge partial rounds half down, the other partial rounds half up:
- *    this is what the oracle does, and it matters on exact half-level ties).
+ *    this is what the reference does, and it matters on exact half-level ties).
  *  - Each sub-scanline adds at most 17 per pixel, so a full pixel covered by all 15
  *    sub-scanlines has the coverage 15 * 17 = 255 = 0xFF, and the sum of one
  *    trapezoid is never above 0xFF.
  *  - AddTraps (ADD) semantics: the coverage of each trapezoid is added to the mask
  *    with saturation, mask = min(255, mask + coverage). Adding a trapezoid in one
  *    call or in several calls gives the same result.
- *  - A1 masks (one bit per pixel, a different path of pixman): one sample per pixel
+ *  - A1 masks (one bit per pixel, a different path of the reference): one sample per pixel
  *    row, at the row centre (Y = row + 1/2 in 16.16, inside test as above). A pixel is
  *    set, OR-ed into the mask, when its centre c = px + 1/2 satisfies xL <= c < xR of
  *    that sample. This is not the A8 model thresholded (an 8-bit level of 17 on a
- *    thin shape is not set in pixman's A1 output).
+ *    thin shape is not set in the reference's A1 output).
  *
  * Triangles are split at the middle vertex (sorted by y) into an upper and a lower
  * trapezoid, both bounded by the long edge (top to bottom vertex) and by one short
- * edge. The split is ours; only the trapezoid rasterization is oracle-checked. Strips: triangle i is (p[i], p[i+1], p[i+2]). Fans:
+ * edge. The split is ours; only the trapezoid rasterization is checked against the reference. Strips: triangle i is (p[i], p[i+1], p[i+2]). Fans:
  * triangle i is (p0, p[i], p[i+1]). Degenerate and crossed trapezoids add nothing.
  *
  * Coordinates are 16.16 fixed point. Every value must satisfy |v| <= 2^30 after the
@@ -87,10 +87,10 @@
 #include "Vision/raster/rasterTypes.h"
 #include "Vision/raster/rasterComposite.h"
 
-// Number of sub-scanlines per pixel row (pixman's N_Y_FRAC(8)).
+// Number of sub-scanlines per pixel row (the reference's N_Y_FRAC(8)).
 #define RASTER_TRAP_SUBLINES 15
 
-// Coverage levels of one partial pixel within one sub-scanline (pixman's N_X_FRAC(8)).
+// Coverage levels of one partial pixel within one sub-scanline (the reference's N_X_FRAC(8)).
 #define RASTER_TRAP_XLEVELS 17
 
 // The 16.16 limit of a coordinate after the origin offset.

@@ -41,7 +41,7 @@
  *     a NONE-repeat image is 0x00000000.
  *  2. The destination pixel is read in its own format (an X8R8G8B8 alpha is 0xFF,
  *     an A8 colour is 0, an A1 pixel is 0x00 or 0xFF).
- *  3. combine() computes the four channels with pixman's integer macros. Its
+ *  3. combine() computes the four channels with the reference's integer macros. Its
  *     switch is written operator by operator, so it does not share code with the
  *     table of factors used by the tests.
  *  4. The result is written in the destination format. An A1 destination keeps

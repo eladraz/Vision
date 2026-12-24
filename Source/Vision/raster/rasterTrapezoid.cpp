@@ -180,7 +180,7 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
                 else
                 {
                     // Left-edge partial rounds half down; right-edge and both-edge partials
-                    // round half up (the Xvfb AddTraps calibration, see rasterTrapezoid.h).
+                    // round half up (the reference AddTraps calibration, see rasterTrapezoid.h).
                     const int64 q = (b - a) * RASTER_TRAP_XLEVELS;
                     const bool leftOnly = (xl > pl) && (xr >= pr);
                     c = (uint32)(leftOnly ? ((q + 0x7FFF) >> 16) : ((q + 0x8000) >> 16));

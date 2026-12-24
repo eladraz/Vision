@@ -122,7 +122,7 @@ static const catalogAliasRow kAliasRows[] =
 // unless VISION_FONT_PATH is set.
 static const char kDefaultFontPath[] = "";
 #elif defined(XSTL_MACOSX)
-// XQuartz
+// macOS X11 font directories
 static const char kDefaultFontPath[] =
     "/opt/X11/share/fonts/misc:/opt/X11/share/fonts/75dpi:/opt/X11/share/fonts/100dpi";
 #else

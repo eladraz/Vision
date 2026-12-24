@@ -34,8 +34,8 @@
  * test_rasterTrapezoid.cpp
  *
  * Tests of the RENDER trapezoid and triangle coverage rasterizer. The table
- * values are our own output, and they were checked against the Xvfb AddTraps oracle
- * (pixman's rasterizer) when the model was calibrated: the 45-degree triangle table,
+ * values are our own output, and they were checked against the reference AddTraps output
+ * (the reference's rasterizer) when the model was calibrated: the 45-degree triangle table,
  * the half-pixel values, the saturation sums and the A1 rows are exact there.
  *
  * Coverage:
@@ -187,7 +187,7 @@ void test_half_pixels()
 void test_triangle_table()
 {
     // The 45-degree triangle (0,0), (6,6), (0,6): row r has 255 in the columns left
-    // of the diagonal and 128 on it (values from the Xvfb oracle).
+    // of the diagonal and 128 on it (values from the reference output).
     static const uint32 table[64] = {
         128,   0,   0,   0,   0,   0,   0,   0,
         255, 128,   0,   0,   0,   0,   0,   0,

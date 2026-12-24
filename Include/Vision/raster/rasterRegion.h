@@ -38,7 +38,7 @@
  *
  * Regions of the Vision raster engine. A region is a set
  * of pixels stored as a Y-X banded rectangle list, the representation of the
- * Win32 HRGN and the X11 Region: the pixels are grouped in bands of rows with
+ * Win32 HRGN and the X region: the pixels are grouped in bands of rows with
  * equal top and bottom edges, each band holds the sorted, non-touching
  * horizontal spans of its rows. The Win32 result codes and combine modes keep
  * their numeric values. The whole class uses only xStl containers (cArray).

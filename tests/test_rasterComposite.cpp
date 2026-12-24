@@ -69,7 +69,7 @@ namespace {
 ////////////////////////////////////////////////////////////////////////////
 // Reference implementation (independent of rasterComposite.cpp)
 
-// Exact pixman integer macros, written out again.
+// Exact reference integer macros, written out again.
 uint32 refMul(uint32 a, uint32 b)
 {
     uint32 p = a * b;

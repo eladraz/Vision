@@ -171,7 +171,7 @@ public:
      * (a search path) when it is set; otherwise the default directories of the
      * platform: on Linux the Xorg directories /usr/share/fonts/X11/misc,
      * /usr/share/fonts/X11/75dpi and /usr/share/fonts/X11/100dpi, on macOS the
-     * XQuartz directories under /opt/X11/share/fonts, on Windows none. Then the built-in font is added in every
+     * macOS X11 directories under /opt/X11/share/fonts, on Windows none. Then the built-in font is added in every
      * case, so the catalog is never empty. Returns the number of entries added
      * from directories.
      */

@@ -35,7 +35,7 @@
  *
  * Tests of the transforms, filters and gradients of the compositing engine.
  * The reference code below is written from the rules in rasterComposite.h; it shares
- * no code with the implementation (the pixman-style macros are written out again).
+ * no code with the implementation (the reference-style macros are written out again).
  *
  * Coverage:
  *  - the SRC identity used to read results back (MUL_UN8(s, 255) == s for all s);
@@ -79,7 +79,7 @@ struct cCounts
     uint32 mismatches;
 };
 
-// pixman's MUL_UN8, written out again.
+// The reference MUL_UN8, written out again.
 uint32 refMul(uint32 a, uint32 b)
 {
     uint32 t = a * b + 128;

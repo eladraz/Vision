@@ -38,24 +38,24 @@
  *
  * Porter-Duff compositing of the Vision raster engine, the
  * arithmetic of X RENDER (PictOp 0..13, the numbering of renderproto.h) and of
- * pixman's integer combiners. It implements the operators of the X Rendering Extension and is
- * written from the formulas below, not from pixman's source.
+ * the reference's integer combiners. It implements the operators of the X Rendering Extension and is
+ * written from the formulas below, not from the reference's source.
  *
- * Formats (all pixels are premultiplied ARGB, as in pixman):
+ * Formats (all pixels are premultiplied ARGB, as in the reference):
  *   RASTER_COMP_A8R8G8B8  little endian dword 0xAARRGGBB (bytes B,G,R,A).
  *   RASTER_COMP_X8R8G8B8  the same dword, the top byte is unused: it is read as
  *                         0xFF and never written (the stored byte is preserved).
  *   RASTER_COMP_A8        one byte per pixel, the alpha. The colour is 0 on read
  *                         and ignored on write.
  *   RASTER_COMP_A1        one bit per pixel, bit (x & 7) of byte (x >> 3), least
- *                         significant bit first (pixman's layout on little endian).
+ *                         significant bit first (the reference's layout on little endian).
  *                         It reads as 0x00 or 0xFF. It writes 1 when the result
- *                         alpha is >= 0x80, else 0 (pixman's 8-bit path).
+ *                         alpha is >= 0x80, else 0 (the reference's 8-bit path).
  * A row of an image is 'bits + y * stride' (stride in bytes, may be negative for
  * bottom-up buffers). Source and mask images may use any of the four formats.
  *
- * Arithmetic (pixman's integer macros, as written here; agreement with pixman's own
- * output is checked by the LX12 oracle, not by this module):
+ * Arithmetic (the reference's integer macros, as written here; agreement with the reference's own
+ * output is checked against the reference, not by this module):
  *   MUL_UN8(a,b): t = a*b + 0x80; result = (t + (t >> 8)) >> 8
  *   DIV_UN8(a,b): result = (a*255 + b/2) / b            (b != 0)
  *   ADD_UN8(x,y): t = x + y; saturate to 0xFF when t > 0xFF
@@ -83,7 +83,7 @@
  *   ATOP_REVERSE ADD(MUL(sp, 255 - Da), MUL(dc, Sa))
  *   XOR         ADD(MUL(sp, 255 - Da), MUL(dc, 255 - Sa))
  *   ADD         ADD(sp, dc)
- *   SATURATE    (pixman's disjoint saturate) let f = 255 if Sa <= 255 - Da,
+ *   SATURATE    (the reference's disjoint saturate) let f = 255 if Sa <= 255 - Da,
  *               else f = DIV(255 - Da, Sa); r = ADD(MUL(sp, f), dc)
  * These are the Porter-Duff factors (Fa, Fb) of RENDER: result = ADD(MUL(sp, Fa),
  * MUL(dc, Fb)), with Fa/Fb = Clear 0,0; Src 1,0; Dst 0,1; Over 1,1-Sa; OverReverse
@@ -93,7 +93,7 @@
  * On an alpha-only destination (A8, A1) only r[3] is stored. The alpha of a
  * component-alpha mask is then used as mc[3].
  *
- * Coordinates (pixman's convention): for destination pixel (x, y) of the operation
+ * Coordinates (the reference's convention): for destination pixel (x, y) of the operation
  * rectangle the source pixel is (x - dstX + srcX, y - dstY + srcY), the mask pixel
  * is (x - dstX + maskX, y - dstY + maskY). A source or mask coordinate outside its
  * image is handled by its repeat mode:
@@ -107,9 +107,9 @@
  * projective transform (setTransform), a filter (setFilter) and be a gradient
  * (makeLinearGradient, makeRadialGradient, makeConicalGradient). A source without
  * them is sampled exactly as above. The rules of the sampling (all implemented here,
- * written from the formulas, not from pixman's source):
+ * written from the formulas, not from the reference's source):
  *   Point:       the destination pixel (x, y) gives the source point
- *                (x - dstX + srcX + 0.5, y - dstY + srcY + 0.5), as pixman samples
+ *                (x - dstX + srcX + 0.5, y - dstY + srcY + 0.5), as the reference samples
  *                pixel centres. In 16.16 fixed point this is p = (ix << 16) + 0x8000.
  *   Transform:   T is 3x3 16.16 and row-major, the point (p.x, p.y, 1.0) maps to
  *                X = m00*x + m01*y + m02, Y = m10*x + m11*y + m12, W = m20*x + m21*y + m22
@@ -233,7 +233,7 @@ enum RasterCompGradient
     RASTER_COMP_GRADIENT_CONICAL  = 3
 };
 
-// A projective transform in 16.16 fixed point, row-major, as pixman_transform_t. It
+// A projective transform in 16.16 fixed point, row-major, as the reference transform type. It
 // maps a destination point to a source point (see the header comment).
 struct RasterTransform
 {
@@ -252,7 +252,7 @@ struct RasterGradientStop
 };
 
 /*
- * The pixman integer macros (see the header comment). They are public so that
+ * The reference integer macros (see the header comment). They are public so that
  * code that converts colours can use the same rounding.
  */
 inline uint32 rasterMulUn8(uint32 a, uint32 b)
