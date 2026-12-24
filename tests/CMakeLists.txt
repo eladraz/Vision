@@ -106,6 +106,7 @@ add_executable(vision_tests
     test_rasterLine.cpp
     test_rasterCodec.cpp
     test_rasterFill.cpp
+    test_rasterComposite.cpp
     test_rasterPalette.cpp
     test_fontBitmap.cpp
     test_fontLoader.cpp
