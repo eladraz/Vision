@@ -157,6 +157,8 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterRegion.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterLine.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterStroke.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterSurface.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
@@ -175,8 +177,10 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterLine.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTypes.h" />
     <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h" />
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterLineInternal.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h" />
   </ItemGroup>
   <ItemGroup>

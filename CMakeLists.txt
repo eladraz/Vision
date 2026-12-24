@@ -73,6 +73,8 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/image/imageGif.cpp
 	Source/Vision/raster/rasterDraw.cpp
 	Source/Vision/raster/rasterRegion.cpp
+	Source/Vision/raster/rasterLine.cpp
+	Source/Vision/raster/rasterStroke.cpp
 	Source/Vision/raster/rasterSurface.cpp
 )
 
