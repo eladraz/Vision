@@ -103,6 +103,66 @@
  *   REFLECT  mirrored with period 2 * size (0 1 2 2 1 0 0 1 ...)
  * A solid source (cRasterCompImage::makeSolid) is the same colour at every pixel.
  *
+ * Transforms, filters and gradients. A source or mask may carry a
+ * projective transform (setTransform), a filter (setFilter) and be a gradient
+ * (makeLinearGradient, makeRadialGradient, makeConicalGradient). A source without
+ * them is sampled exactly as above. The rules of the sampling (all implemented here,
+ * written from the formulas, not from pixman's source):
+ *   Point:       the destination pixel (x, y) gives the source point
+ *                (x - dstX + srcX + 0.5, y - dstY + srcY + 0.5), as pixman samples
+ *                pixel centres. In 16.16 fixed point this is p = (ix << 16) + 0x8000.
+ *   Transform:   T is 3x3 16.16 and row-major, the point (p.x, p.y, 1.0) maps to
+ *                X = m00*x + m01*y + m02, Y = m10*x + m11*y + m12, W = m20*x + m21*y + m22
+ *                (each product is taken as a 64 bit 16.16 product, shifted right by
+ *                16). W == 0 gives no sample: the pixel is 0x00000000 (transparent).
+ *                Otherwise the source point is (X * 65536 / W, Y * 65536 / W), the
+ *                division truncating toward zero. When W == 1.0 the division is skipped
+ *                (the affine fast path), with the same result. A singular transform
+ *                (its 3x3 determinant is zero, computed in double) samples transparent
+ *                everywhere: a source draws nothing, a mask masks everything.
+ *   NEAREST:     the source pixel is floor(X) and floor(Y) of the 16.16 point, repeat
+ *                applied to the integer coordinates as above.
+ *   BILINEAR:    let x1 = X - 0.5 and y1 = Y - 0.5 (16.16). The four pixels are
+ *                (floor(x1), floor(y1)) and its right, lower and lower-right
+ *                neighbours, each with the repeat mode applied (NONE: transparent
+ *                outside, so edges fade). The weights are 7 bit: distx = (x1 >> 9) & 127,
+ *                disty likewise, and the weight of each pixel is the product of its
+ *                horizontal and vertical weights, (128 - distx) or distx, times
+ *                (128 - disty) or disty. The four weights sum to 128 * 128 = 16384 and
+ *                each channel is (sum of weight * channel) >> 14, truncated. The
+ *                interpolation runs on the premultiplied 8 bit channels, as the other
+ *                pixel arithmetic does. FAST and GOOD/BEST filters of X map to NEAREST
+ *                and BILINEAR (the X server's choice); a gradient ignores the filter.
+ *   Gradients:   the point is the transformed (and centre-sampled) point in gradient
+ *                space. The gradient parameter t is a 16.16 value (ONE = 65536):
+ *                LINEAR  t = ((p - p1) . (p2 - p1)) / |p2 - p1|^2, computed in 64 bit as
+ *                        a / (b >> 16) with a = (p - p1).(p2 - p1), b = |p2 - p1|^2
+ *                        in 32.32 (a zero-length gradient, b == 0, uses t = 0).
+ *                RADIAL  the largest s with |p - c(s)| = r(s) and r(s) >= 0, where
+ *                        c(s) = c1 + s (c2 - c1) and r(s) = r1 + s (r2 - r1). It is the
+ *                        larger root of A s^2 - 2 B s + C = 0 (A = |c2-c1|^2 - dr^2,
+ *                        B = (p-c1).(c2-c1) + r1 dr, C = |p-c1|^2 - r1^2) that gives
+ *                        r(s) >= 0. Computed in double and t = floor(s * 65536). No
+ *                        valid root gives transparent. This is not pixman's fixed-point
+ *                        solver: a result may differ from pixman by one colour step.
+ *                CONICAL t = fraction of the angle of (p - c) measured with atan2(dy, dx)
+ *                        (y down, in turns), minus the start angle / 360, taken modulo 1.
+ *                        Computed in double. The repeat mode has no effect (t is always
+ *                        one turn).
+ *                The repeat mode acts on t for LINEAR and RADIAL: NONE is transparent
+ *                outside [0, 1], PAD clamps, NORMAL takes t modulo 1, REFLECT mirrors
+ *                with period 2.
+ *                Colour at t: the stops are sorted by position (16.16, 0..65536). Each
+ *                colour is 16 bits per channel, non-premultiplied; it becomes 8 bits by
+ *                c >> 8 and is premultiplied with MUL_UN8 by its alpha. Before the first
+ *                stop the first colour applies, after the last stop the last colour. A
+ *                t between stops k and k+1 (the last k with position <= t) interpolates
+ *                the premultiplied channels with w = ((t - pos_k) * 255) / (pos_k+1 -
+ *                pos_k) and v = (vk * (255 - w) + vk1 * w + 127) / 255. A hard stop
+ *                (equal positions) takes the later colour. Zero stops: transparent.
+ *                Positions and coordinates are 16.16; the arithmetic is exact for
+ *                coordinates below 2^15 pixels.
+ *
  * The destination clip is a list of disjoint rectangles (as cRasterSurface's
  * clip). Without a clip the whole image is drawn; with a clip only the pixels
  * inside it are written. The clip is an empty list when the clip is set with count
@@ -155,6 +215,40 @@ enum RasterCompRepeat
     RASTER_COMP_REPEAT_NORMAL  = 1,
     RASTER_COMP_REPEAT_PAD     = 2,
     RASTER_COMP_REPEAT_REFLECT = 3
+};
+
+// Sampling filters of a source or mask (see the header comment).
+enum RasterCompFilter
+{
+    RASTER_COMP_FILTER_NEAREST  = 0,
+    RASTER_COMP_FILTER_BILINEAR = 1
+};
+
+// Gradient kinds of a cRasterCompImage (RASTER_COMP_GRADIENT_NONE for bitmaps).
+enum RasterCompGradient
+{
+    RASTER_COMP_GRADIENT_NONE     = 0,
+    RASTER_COMP_GRADIENT_LINEAR   = 1,
+    RASTER_COMP_GRADIENT_RADIAL   = 2,
+    RASTER_COMP_GRADIENT_CONICAL  = 3
+};
+
+// A projective transform in 16.16 fixed point, row-major, as pixman_transform_t. It
+// maps a destination point to a source point (see the header comment).
+struct RasterTransform
+{
+    int32 m[3][3];
+};
+
+// A gradient stop: the position in 16.16 (0..65536) and the non-premultiplied colour
+// with 16 bits per channel (the RENDER colour).
+struct RasterGradientStop
+{
+    int32 position;
+    uint16 red;
+    uint16 green;
+    uint16 blue;
+    uint16 alpha;
 };
 
 /*
@@ -221,6 +315,43 @@ public:
      */
     static cRasterCompImage fromSurface(cRasterSurface& surface);
 
+    /*
+     * Gradients (infinite images, like a solid). Coordinates and radii are 16.16 in
+     * gradient space. stops are sorted by position; count 0 is transparent and count 1
+     * is a solid colour. The repeat mode acts on the gradient parameter (LINEAR and
+     * RADIAL; CONICAL ignores it).
+     *   makeLinearGradient:   the parameter is 0 at (x1, y1) and 1 at (x2, y2).
+     *   makeRadialGradient:   inner circle (innerX, innerY, innerRadius) at parameter 0,
+     *                         outer circle at parameter 1. Radii must be >= 0.
+     *   makeConicalGradient:  centre (centerX, centerY), start angle in 16.16 degrees.
+     */
+    static cRasterCompImage makeLinearGradient(int32 x1, int32 y1, int32 x2, int32 y2,
+                                               const RasterGradientStop* stops, uint32 count,
+                                               RasterCompRepeat repeat);
+    static cRasterCompImage makeRadialGradient(int32 innerX, int32 innerY, int32 innerRadius,
+                                               int32 outerX, int32 outerY, int32 outerRadius,
+                                               const RasterGradientStop* stops, uint32 count,
+                                               RasterCompRepeat repeat);
+    static cRasterCompImage makeConicalGradient(int32 centerX, int32 centerY, int32 angle,
+                                                const RasterGradientStop* stops, uint32 count,
+                                                RasterCompRepeat repeat);
+
+    // Sets the projective transform of a source or mask (destination to source space).
+    // A singular transform samples transparent everywhere.
+    void setTransform(const RasterTransform& transform);
+
+    // Sets the sampling filter (used when the image is transformed or is a bitmap).
+    void setFilter(RasterCompFilter filter) { m_filter = filter; }
+
+    // The sampling filter, transform and gradient accessors.
+    RasterCompFilter getFilter() const { return m_filter; }
+    bool hasTransform() const { return m_hasTransform; }
+    bool isSingular() const { return m_singular; }
+    const RasterTransform& getTransform() const { return m_transform; }
+    uint32 getGradient() const { return m_gradient; }
+    const int32* getGeometry() const { return m_geom; }
+    const cArray<RasterGradientStop>& getStops() const { return m_stops; }
+
     // Replace the clip list of a destination (copied; rectangles must be disjoint).
     // count == 0 is the empty clip.
     void setClip(const cRasterRect* rects, uint32 count);
@@ -251,9 +382,13 @@ public:
     uint32 getSolid() const { return m_solidValue; }
 
 private:
+    void setStops(const RasterGradientStop* stops, uint32 count);
+
     bool m_solid;
     bool m_componentAlpha;
     bool m_hasClip;
+    bool m_hasTransform;
+    bool m_singular;
     uint8* m_bits;
     uint32 m_width;
     uint32 m_height;
@@ -261,6 +396,11 @@ private:
     uint32 m_solidValue;
     RasterCompFormat m_format;
     RasterCompRepeat m_repeat;
+    RasterCompFilter m_filter;
+    RasterCompGradient m_gradient;
+    int32 m_geom[6];
+    RasterTransform m_transform;
+    cArray<RasterGradientStop> m_stops;
     cArray<cRasterRect> m_clip;
 };
 

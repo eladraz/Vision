@@ -247,6 +247,290 @@ uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, b
     return result;
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Transforms, filters and gradients. The rules are in rasterComposite.h.
+
+const int64 FIX_ONE = 65536;
+
+// Floor of a / b for b > 0.
+int64 floorDiv(int64 a, int64 b)
+{
+    int64 q = a / b;
+    if ((a % b != 0) && (a < 0))
+        q--;
+    return q;
+}
+
+// Square root by Newton iteration in double (v >= 0).
+double sqrtD(double v)
+{
+    if (v <= 0.0)
+        return 0.0;
+    double x = (v > 1.0) ? v : 1.0;
+    for (int i = 0; i < 80; i++)
+        x = 0.5 * (x + v / x);
+    return x;
+}
+
+// atan2(y, x) in radians, by reduction to atan(r) with r in [0, 1], then a series.
+double atan2D(double y, double x)
+{
+    const double PI = 3.14159265358979323846;
+    double p = (y < 0) ? -y : y;
+    double q = (x < 0) ? -x : x;
+    if ((p == 0.0) && (q == 0.0))
+        return 0.0;
+    double mx = (p > q) ? p : q;
+    double mn = (p > q) ? q : p;
+    double r = mn / mx;
+    double base = 0.0;
+    if (r > 0.41421356237309503)
+    {
+        r = (r - 1.0) / (r + 1.0);
+        base = PI / 4;
+    }
+    double sum = 0.0;
+    double term = r;
+    double r2 = r * r;
+    for (int n = 0; n < 40; n++)
+    {
+        sum += ((n & 1) ? -term : term) / (2 * n + 1);
+        term *= r2;
+    }
+    double a = base + sum;
+    if (p > q)
+        a = PI / 2 - a;
+    if (x < 0)
+        a = PI - a;
+    if (y < 0)
+        a = -a;
+    return a;
+}
+
+// Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
+bool gradientRepeat(RasterCompRepeat repeat, int64& t)
+{
+    switch (repeat)
+    {
+    case RASTER_COMP_REPEAT_NONE:
+        return (t >= 0) && (t <= FIX_ONE);
+    case RASTER_COMP_REPEAT_PAD:
+        if (t < 0)
+            t = 0;
+        if (t > FIX_ONE)
+            t = FIX_ONE;
+        return true;
+    case RASTER_COMP_REPEAT_NORMAL:
+        t &= 0xFFFF;
+        return true;
+    case RASTER_COMP_REPEAT_REFLECT:
+        t &= 0x1FFFF;
+        if (t > FIX_ONE)
+            t = 2 * FIX_ONE - t;
+        return true;
+    }
+    return false;
+}
+
+// A stop colour as premultiplied 8 bit ARGB: c >> 8, then MUL_UN8 by the alpha.
+uint32 stopColor(const RasterGradientStop& s)
+{
+    uint32 a = s.alpha >> 8;
+    uint32 r = rasterMulUn8(s.red >> 8, a);
+    uint32 g = rasterMulUn8(s.green >> 8, a);
+    uint32 b = rasterMulUn8(s.blue >> 8, a);
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+// The colour at t (16.16, 0..65536) of a sorted stop list with count > 0.
+uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t)
+{
+    uint32 n = stops.getSize();
+    uint32 k = n;
+    for (uint32 i = 0; i < n; i++)
+    {
+        if (stops[i].position <= t)
+            k = i;
+    }
+    if ((k == n) || (k == n - 1))
+        return stopColor(stops[(k == n) ? 0 : n - 1]);
+
+    uint32 a = stopColor(stops[k]);
+    uint32 b = stopColor(stops[k + 1]);
+    int64 span = (int64)stops[k + 1].position - stops[k].position;
+    uint32 w = (uint32)(((t - stops[k].position) * 255) / span);
+    uint32 out = 0;
+    for (uint32 c = 0; c < 4; c++)
+    {
+        uint32 va = channelOf(a, c);
+        uint32 vb = channelOf(b, c);
+        out |= ((va * (255 - w) + vb * w + 127) / 255) << (8 * c);
+    }
+    return out;
+}
+
+// Bilinear sample at (x1, y1) = (X - 0.5, Y - 0.5) in 16.16.
+uint32 bilinearSample(const cRasterCompImage& img, int64 x1, int64 y1)
+{
+    int64 ix = x1 >> 16;
+    int64 iy = y1 >> 16;
+    uint32 dx = (uint32)((x1 >> 9) & 127);
+    uint32 dy = (uint32)((y1 >> 9) & 127);
+    uint32 p00 = fetch(img, ix, iy);
+    uint32 p10 = fetch(img, ix + 1, iy);
+    uint32 p01 = fetch(img, ix, iy + 1);
+    uint32 p11 = fetch(img, ix + 1, iy + 1);
+    uint32 w00 = (128 - dx) * (128 - dy);
+    uint32 w10 = dx * (128 - dy);
+    uint32 w01 = (128 - dx) * dy;
+    uint32 w11 = dx * dy;
+    uint32 out = 0;
+    for (uint32 c = 0; c < 4; c++)
+    {
+        uint32 v = channelOf(p00, c) * w00 + channelOf(p10, c) * w10 +
+                   channelOf(p01, c) * w01 + channelOf(p11, c) * w11;
+        out |= ((v >> 14) & 0xFF) << (8 * c);
+    }
+    return out;
+}
+
+// Gradient colour at the transformed point (fx, fy), 16.16 in gradient space.
+uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
+{
+    const int32* g = img.getGeometry();
+    const cArray<RasterGradientStop>& stops = img.getStops();
+    if (stops.getSize() == 0)
+        return 0;
+    RasterCompRepeat repeat = img.getRepeat();
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_LINEAR)
+    {
+        int64 dx = (int64)g[2] - g[0];
+        int64 dy = (int64)g[3] - g[1];
+        int64 a = ((fx - g[0]) * dx) + ((fy - g[1]) * dy);
+        int64 b = (dx * dx) + (dy * dy);
+        int64 t = 0;
+        if ((b >> 16) != 0)
+            t = floorDiv(a, b >> 16);
+        if (!gradientRepeat(repeat, t))
+            return 0;
+        return gradientColor(stops, t);
+    }
+
+    const double scale = 1.0 / FIX_ONE;
+    double px = fx * scale;
+    double py = fy * scale;
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_RADIAL)
+    {
+        double c1x = g[0] * scale, c1y = g[1] * scale, r1 = g[2] * scale;
+        double c2x = g[3] * scale, c2y = g[4] * scale, r2 = g[5] * scale;
+        double cdx = c2x - c1x, cdy = c2y - c1y, dr = r2 - r1;
+        double pdx = px - c1x, pdy = py - c1y;
+        double A = cdx * cdx + cdy * cdy - dr * dr;
+        double B = pdx * cdx + pdy * cdy + r1 * dr;
+        double C = pdx * pdx + pdy * pdy - r1 * r1;
+        double s[2];
+        int roots = 0;
+        if ((A < 1e-12) && (A > -1e-12))
+        {
+            if (B != 0.0)
+                s[roots++] = C / (2.0 * B);
+        }
+        else
+        {
+            double disc = B * B - A * C;
+            if (disc >= 0.0)
+            {
+                double sq = sqrtD(disc);
+                s[roots++] = (B + sq) / A;
+                s[roots++] = (B - sq) / A;
+                if (s[0] < s[1])
+                {
+                    double tmp = s[0];
+                    s[0] = s[1];
+                    s[1] = tmp;
+                }
+            }
+        }
+        for (int i = 0; i < roots; i++)
+        {
+            if (r1 + s[i] * dr < 0.0)
+                continue;
+            int64 t = (int64)(s[i] * FIX_ONE);
+            if ((double)t > s[i] * FIX_ONE)
+                t--;
+            if (!gradientRepeat(repeat, t))
+                return 0;
+            return gradientColor(stops, t);
+        }
+        return 0;
+    }
+
+    // CONICAL: the angle of (p - c) in turns, minus the start angle, modulo one turn.
+    const double PI = 3.14159265358979323846;
+    double ang = atan2D(py - g[1] * scale, px - g[0] * scale) / (2.0 * PI);
+    double start = (double)g[2] * scale / 360.0;
+    double u = ang - start;
+    double fl = (double)(int64)u;
+    if (fl > u)
+        fl -= 1.0;
+    u -= fl;
+    int64 t = (int64)(u * FIX_ONE);
+    if (t < 0)
+        t = 0;
+    if (t > FIX_ONE - 1)
+        t = FIX_ONE - 1;
+    return gradientColor(stops, t);
+}
+
+// Projective map of the 16.16 point (x, y) through T. False: W == 0, no sample.
+bool transformPoint(const RasterTransform& T, int64 x, int64 y, int64& ox, int64& oy)
+{
+    int64 X = (((int64)T.m[0][0] * x) + ((int64)T.m[0][1] * y) + ((int64)T.m[0][2] * FIX_ONE)) >> 16;
+    int64 Y = (((int64)T.m[1][0] * x) + ((int64)T.m[1][1] * y) + ((int64)T.m[1][2] * FIX_ONE)) >> 16;
+    int64 W = (((int64)T.m[2][0] * x) + ((int64)T.m[2][1] * y) + ((int64)T.m[2][2] * FIX_ONE)) >> 16;
+    if (W == 0)
+        return false;
+    if (W == FIX_ONE)
+    {
+        ox = X;
+        oy = Y;
+        return true;
+    }
+    ox = (X * FIX_ONE) / W;
+    oy = (Y * FIX_ONE) / W;
+    return true;
+}
+
+// The value of a source or mask at the destination-relative integer point (x, y),
+// with the transform, filter and gradient of the image applied. An image with none
+// of them goes straight to fetch(), so the untransformed output does not change.
+uint32 sampleAt(const cRasterCompImage& img, int64 x, int64 y)
+{
+    if (img.isSolid())
+        return img.getSolid();
+    bool bilinear = (img.getFilter() == RASTER_COMP_FILTER_BILINEAR);
+    if (!img.hasTransform() && (img.getGradient() == RASTER_COMP_GRADIENT_NONE) && !bilinear)
+        return fetch(img, x, y);
+    if (img.isSingular())
+        return 0;
+
+    // The pixel centre, 16.16.
+    int64 fx = (x << 16) + FIX_ONE / 2;
+    int64 fy = (y << 16) + FIX_ONE / 2;
+    if (img.hasTransform())
+    {
+        if (!transformPoint(img.getTransform(), fx, fy, fx, fy))
+            return 0;
+    }
+    if (img.getGradient() != RASTER_COMP_GRADIENT_NONE)
+        return gradientSample(img, fx, fy);
+    if (bilinear)
+        return bilinearSample(img, fx - FIX_ONE / 2, fy - FIX_ONE / 2);
+    return fetch(img, fx >> 16, fy >> 16);
+}
+
 } // namespace
 
 ////////////////////////////////////////////////////////////////////////////
@@ -256,14 +540,91 @@ cRasterCompImage::cRasterCompImage() :
     m_solid(false),
     m_componentAlpha(false),
     m_hasClip(false),
+    m_hasTransform(false),
+    m_singular(false),
     m_bits(NULL),
     m_width(0),
     m_height(0),
     m_stride(0),
     m_solidValue(0),
     m_format(RASTER_COMP_A8R8G8B8),
-    m_repeat(RASTER_COMP_REPEAT_NONE)
+    m_repeat(RASTER_COMP_REPEAT_NONE),
+    m_filter(RASTER_COMP_FILTER_NEAREST),
+    m_gradient(RASTER_COMP_GRADIENT_NONE)
 {
+    for (uint32 i = 0; i < 6; i++)
+        m_geom[i] = 0;
+    for (uint32 r = 0; r < 3; r++)
+        for (uint32 c = 0; c < 3; c++)
+            m_transform.m[r][c] = (r == c) ? FIX_ONE : 0;
+}
+
+void cRasterCompImage::setStops(const RasterGradientStop* stops, uint32 count)
+{
+    m_stops.changeSize(count);
+    for (uint32 i = 0; i < count; i++)
+        m_stops[i] = stops[i];
+}
+
+cRasterCompImage cRasterCompImage::makeLinearGradient(int32 x1, int32 y1, int32 x2, int32 y2,
+                                                      const RasterGradientStop* stops, uint32 count,
+                                                      RasterCompRepeat repeat)
+{
+    cRasterCompImage img;
+    img.m_gradient = RASTER_COMP_GRADIENT_LINEAR;
+    img.m_geom[0] = x1;
+    img.m_geom[1] = y1;
+    img.m_geom[2] = x2;
+    img.m_geom[3] = y2;
+    img.setStops(stops, count);
+    img.m_repeat = repeat;
+    return img;
+}
+
+cRasterCompImage cRasterCompImage::makeRadialGradient(int32 innerX, int32 innerY, int32 innerRadius,
+                                                      int32 outerX, int32 outerY, int32 outerRadius,
+                                                      const RasterGradientStop* stops, uint32 count,
+                                                      RasterCompRepeat repeat)
+{
+    cRasterCompImage img;
+    img.m_gradient = RASTER_COMP_GRADIENT_RADIAL;
+    img.m_geom[0] = innerX;
+    img.m_geom[1] = innerY;
+    img.m_geom[2] = innerRadius;
+    img.m_geom[3] = outerX;
+    img.m_geom[4] = outerY;
+    img.m_geom[5] = outerRadius;
+    img.setStops(stops, count);
+    img.m_repeat = repeat;
+    return img;
+}
+
+cRasterCompImage cRasterCompImage::makeConicalGradient(int32 centerX, int32 centerY, int32 angle,
+                                                       const RasterGradientStop* stops, uint32 count,
+                                                       RasterCompRepeat repeat)
+{
+    cRasterCompImage img;
+    img.m_gradient = RASTER_COMP_GRADIENT_CONICAL;
+    img.m_geom[0] = centerX;
+    img.m_geom[1] = centerY;
+    img.m_geom[2] = angle;
+    img.setStops(stops, count);
+    img.m_repeat = repeat;
+    return img;
+}
+
+void cRasterCompImage::setTransform(const RasterTransform& transform)
+{
+    double a[3][3];
+    for (uint32 r = 0; r < 3; r++)
+        for (uint32 c = 0; c < 3; c++)
+            a[r][c] = transform.m[r][c];
+    double det = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+                 a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                 a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    m_transform = transform;
+    m_hasTransform = true;
+    m_singular = (det == 0.0);
 }
 
 cRasterCompImage cRasterCompImage::makeSolid(uint32 argb)
@@ -408,13 +769,13 @@ void rasterComposite(RasterPictOp op,
             {
                 int64 sx = (int64)x - dstX + srcX;
                 int64 sy = (int64)y - dstY + srcY;
-                uint32 s = fetch(src, sx, sy);
+                uint32 s = sampleAt(src, sx, sy);
                 uint32 m = 0;
                 if (hasMask)
                 {
                     int64 mx = (int64)x - dstX + maskX;
                     int64 my = (int64)y - dstY + maskY;
-                    m = fetch(*mask, mx, my);
+                    m = sampleAt(*mask, mx, my);
                 }
                 uint32 d = readImage(dst, (uint32)x, (uint32)y);
                 writePixel(dst, (uint32)x, (uint32)y,
