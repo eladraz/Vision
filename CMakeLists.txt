@@ -74,6 +74,8 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterDraw.cpp
 	Source/Vision/raster/rasterRegion.cpp
 	Source/Vision/raster/rasterShape.cpp
+	Source/Vision/raster/rasterBrush.cpp
+	Source/Vision/raster/rasterBlit.cpp
 	Source/Vision/raster/rasterLine.cpp
 	Source/Vision/raster/rasterStroke.cpp
 	Source/Vision/raster/rasterSurface.cpp

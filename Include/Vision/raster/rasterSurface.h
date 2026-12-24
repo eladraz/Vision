@@ -79,6 +79,8 @@
  * Implemented in Source/Vision/raster/rasterSurface.cpp (and further files of the
  * same directory that add free functions or methods).
  */
+class cRasterBlit;
+
 class cRasterSurface
 {
 public:
@@ -462,6 +464,39 @@ public:
     void bitBlt(int32 dx, int32 dy, int32 w, int32 h,
                 const cRasterSurface& src, int32 sx, int32 sy,
                 uint32 rop3 = RASTER_SRCCOPY, pixelFormat pattern = 0);
+
+    ////////////////////////////////////////////////////////////////////////
+    // GDI blits with brushes and the mono/color rules (rasterBlit.h).
+    // 'params' carries the brush or pattern pixel, its origin, the text and
+    // background pixels, and the stretch mode. The source is 'src' (it may be
+    // this surface: the overlap is resolved as if it were copied first).
+
+    // PatBlt with the brush of 'params': dst = ROP3(P, 0, D) over 'rect'.
+    void patBlt(const cRasterBlit& params, const cRasterRect& rect, uint32 rop3);
+
+    // BitBlt: the block (sx, sy, w, h) of 'src' onto (dx, dy, w, h). w or h <= 0
+    // draws nothing. Source pixels outside 'src' leave the destination alone.
+    void blit(const cRasterBlit& params, int32 dx, int32 dy, int32 w, int32 h,
+              const cRasterSurface& src, int32 sx, int32 sy, uint32 rop3);
+
+    // StretchBlt. Negative extents mirror (dst pixel k of |dw| is the first of the
+    // block for k = 0 and lies at dx, going left for dw < 0; the source is
+    // mirrored by a negative sw). The merging modes of params.stretchMode apply.
+    void stretchBlt(const cRasterBlit& params, int32 dx, int32 dy, int32 dw, int32 dh,
+                    const cRasterSurface& src, int32 sx, int32 sy, int32 sw, int32 sh,
+                    uint32 rop3);
+
+    // MaskBlt: where the 1 bits of 'mask' (at mx, my) the foreground ROP applies,
+    // elsewhere the background ROP. 'rop4' is the Win32 MAKEROP4 value.
+    void maskBlt(const cRasterBlit& params, int32 dx, int32 dy, int32 w, int32 h,
+                 const cRasterSurface& src, int32 sx, int32 sy,
+                 const cRasterSurface& mask, int32 mx, int32 my, uint32 rop4);
+
+    // TransparentBlt: a stretch (COLORONCOLOR) that skips the source pixels whose
+    // RGB value equals 'transparent'.
+    void transparentBlt(const cRasterBlit& params, int32 dx, int32 dy, int32 dw, int32 dh,
+                        const cRasterSurface& src, int32 sx, int32 sy, int32 sw, int32 sh,
+                        const color& transparent);
 
     ////////////////////////////////////////////////////////////////////////
     // Dirty rectangle (for the present step of a window surface)

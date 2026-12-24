@@ -101,6 +101,7 @@ add_executable(vision_tests
     test_rasterOps.cpp
     test_rasterRegion.cpp
     test_rasterShape.cpp
+    test_rasterBlit.cpp
     test_rasterLine.cpp
     test_rasterCodec.cpp)
 target_link_libraries(vision_tests ${VISION_LIB} ${XSTL_LIB} ${CMAKE_THREAD_LIBS_INIT})

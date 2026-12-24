@@ -45,6 +45,7 @@
 #include "xStl/types.h"
 #include "xStl/data/array.h"
 #include "Vision/raster/rasterShape.h"
+#include "Vision/raster/rasterBlit.h"
 
 
 // Coordinates beyond this magnitude are refused by the Bezier flattening.
@@ -66,10 +67,23 @@ static bool samePoint(const cRasterPoint& a, const cRasterPoint& b)
     return (a.x == b.x) && (a.y == b.y);
 }
 
-// True if the style has a brush this build can fill with.
-static bool hasSolidBrush(const cRasterShapeStyle& style)
+// True if the style has a brush (solid, hatch or pattern).
+static bool hasBrush(const cRasterShapeStyle& style)
 {
-    return (style.brush != NULL) && (style.brush->kind == RASTER_BRUSH_SOLID);
+    return style.brush != NULL;
+}
+
+// The brush of the style as a blit parameter block
+static cRasterBlit shapeBlit(const cRasterShapeStyle& style)
+{
+    cRasterBlit blit;
+    blit.brush = style.brush;
+    blit.brushOriginX = style.brushOriginX;
+    blit.brushOriginY = style.brushOriginY;
+    blit.textColor = style.textPixel;
+    blit.bkColor = style.bkPixel;
+    blit.bkMode = style.bkMode;
+    return blit;
 }
 
 // True if the style has a pen that draws (a PS_NULL pen is the same as no pen).
@@ -104,16 +118,7 @@ public:
 static void fillRegion(cRasterSurface& dst, const cRasterShapeStyle& style,
                        const cRasterRegion& region)
 {
-    pixelFormat pixel = style.brush->color;
-    for (uint32 b = 0; b < region.getBandCount(); b++)
-    {
-        const cRasterBand& band = region.getBand(b);
-        for (int32 y = band.top; y < band.bottom; y++)
-        {
-            for (uint32 s = 0; s < band.spans.getSize(); s++)
-                dst.hline(band.spans[s].left, band.spans[s].right, y, pixel, style.rop2);
-        }
-    }
+    rasterBrushFillRegion(dst, shapeBlit(style), region, style.rop2);
 }
 
 // Degenerate outlines (a shape at most 2 pixels wide or high): every pixel of
@@ -187,7 +192,7 @@ static void fillRegionOutside(cRasterSurface& dst, const cRasterShapeStyle& styl
         strokePath(mask, solid, RASTER_R2_COPYPEN, RASTER_TRANSPARENT, 0, paths[k],
                    -box.left, -box.top);
 
-    pixelFormat pixel = style.brush->color;
+    cRasterBlit blit = shapeBlit(style);
     for (uint32 b = 0; b < region.getBandCount(); b++)
     {
         const cRasterBand& band = region.getBand(b);
@@ -211,7 +216,7 @@ static void fillRegionOutside(cRasterSurface& dst, const cRasterShapeStyle& styl
                     int32 start = x;
                     while ((x < e) && (row[x - box.left] == 0))
                         x++;
-                    dst.hline(start, x, y, pixel, style.rop2);
+                    rasterBrushFillSpan(dst, blit, start, x, y, style.rop2);
                 }
             }
         }
@@ -230,7 +235,7 @@ static void drawShape(cRasterSurface& dst, const cRasterShapeStyle& style,
                       bool degenerate)
 {
     bool pen = hasPen(style);
-    if (hasSolidBrush(style) && !(pen && degenerate))
+    if (hasBrush(style) && !(pen && degenerate))
     {
         if (!pen || ropIgnoresDst(style.rop2))
             fillRegion(dst, style, interior);
@@ -419,9 +424,9 @@ void rasterRectangle(cRasterSurface& dst, const cRasterShapeStyle& style,
     {
         // Null pen: the filled rectangle is one pixel smaller in width and
         // height (documented in the Win32 Rectangle remarks).
-        if (hasSolidBrush(style))
-            dst.fillRect(cRasterRect(left, top, right - 1, bottom - 1),
-                         style.brush->color, style.rop2);
+        if (hasBrush(style))
+            rasterBrushFillRect(dst, shapeBlit(style),
+                                cRasterRect(left, top, right - 1, bottom - 1), style.rop2);
         return;
     }
 
@@ -437,7 +442,7 @@ void rasterRectangle(cRasterSurface& dst, const cRasterShapeStyle& style,
     // The interior excludes the outline: a stroke of width w on the path
     // column x covers x - w/2 .. x + (w+1)/2 - 1 (the stroke rules of rasterStroke.cpp), the same
     // for rows; a cosmetic pen is 1 wide.
-    if (hasSolidBrush(style))
+    if (hasBrush(style))
     {
         int64 w = style.pen->isWide() ? (int64)style.pen->width : 1;
         int64 il = (int64)left + (w + 1) / 2;
@@ -445,8 +450,9 @@ void rasterRectangle(cRasterSurface& dst, const cRasterShapeStyle& style,
         int64 ir = (int64)right - 1 - w / 2;
         int64 ib = (int64)bottom - 1 - w / 2;
         if ((il < ir) && (it < ib))
-            dst.fillRect(cRasterRect((int32)il, (int32)it, (int32)ir, (int32)ib),
-                         style.brush->color, style.rop2);
+            rasterBrushFillRect(dst, shapeBlit(style),
+                                cRasterRect((int32)il, (int32)it, (int32)ir, (int32)ib),
+                                style.rop2);
     }
 
     cShapePath path;
