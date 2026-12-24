@@ -153,6 +153,22 @@ public:
 };
 
 /*
+ * class cRasterPoint
+ *
+ * An integer point (signed 32 bit, like the Win32 POINT). Shared by the line,
+ * region and shape APIs; defined once, here.
+ */
+class cRasterPoint
+{
+public:
+    cRasterPoint() : x(0), y(0) {}
+    cRasterPoint(int32 px, int32 py) : x(px), y(py) {}
+
+    int32 x;
+    int32 y;
+};
+
+/*
  * class cRasterFormat
  *
  * Describes how one pixel is packed in memory. The memory layout is exactly the

@@ -91,20 +91,6 @@ enum RasterPolyFillMode
 };
 
 /*
- * class cRasterPoint
- *
- * A point with signed coordinates (the Win32 POINT).
- */
-class cRasterPoint
-{
-public:
-    cRasterPoint() : x(0), y(0) {}
-    cRasterPoint(int32 px, int32 py) : x(px), y(py) {}
-    int32 x;
-    int32 y;
-};
-
-/*
  * class cRasterSpan
  *
  * One horizontal run of pixels of a band: the columns x with left <= x < right.
@@ -199,6 +185,11 @@ public:
      * above 2^29 give RASTER_REGION_ERROR.
      */
     int setPolygon(const cRasterPoint* points, uint32 count, RasterPolyFillMode mode);
+    // PolyPolygon: 'polyCount' contours, contour c has counts[c] points,
+    // consecutive in 'points'. Contours with fewer than 3 points are ignored.
+    // Shares the scan conversion of setPolygon, so the two agree pixel for pixel.
+    int setPolyPolygon(const cRasterPoint* points, const uint32* counts,
+                       uint32 polyCount, RasterPolyFillMode mode);
 
     /*
      * this = a (op) b (CombineRgn). 'a' and 'b' may be this object. For

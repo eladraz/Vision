@@ -343,7 +343,30 @@ int cRasterRegion::setRoundRect(int32 left, int32 top, int32 right, int32 bottom
 
 int cRasterRegion::setPolygon(const cRasterPoint* points, uint32 count, RasterPolyFillMode mode)
 {
-    if ((points == NULL) || (count < 3) ||
+    if (count < 3)
+    {
+        setEmpty();
+        return RASTER_REGION_ERROR;
+    }
+    uint32 contourCount = count;
+    return setPolyPolygon(points, &contourCount, 1, mode);
+}
+
+int cRasterRegion::setPolyPolygon(const cRasterPoint* points, const uint32* counts,
+                                  uint32 polyCount, RasterPolyFillMode mode)
+{
+    // Contours with fewer than 3 points contribute no edges; the points of all
+    // contours are read consecutively from 'points'.
+    // The sum is computed in 64 bits after the pointer checks; a total that
+    // does not fit 32 bits is refused (the offsets below are 32 bit).
+    uint64 total = 0;
+    if ((counts != NULL) && (points != NULL))
+    {
+        for (uint32 c = 0; c < polyCount; c++)
+            total += counts[c];
+    }
+    if ((points == NULL) || (counts == NULL) || (polyCount == 0) || (total < 3) ||
+        (total > 0xFFFFFFFFULL) ||
         ((mode != RASTER_ALTERNATE) && (mode != RASTER_WINDING)))
     {
         setEmpty();
@@ -354,7 +377,7 @@ int cRasterRegion::setPolygon(const cRasterPoint* points, uint32 count, RasterPo
     int32 maxY = points[0].y;
     int32 minX = points[0].x;
     int32 maxX = points[0].x;
-    for (uint32 k = 0; k < count; k++)
+    for (uint32 k = 0; k < total; k++)
     {
         int64 px = points[k].x;
         int64 py = points[k].y;
@@ -383,22 +406,28 @@ int cRasterRegion::setPolygon(const cRasterPoint* points, uint32 count, RasterPo
         int32 dir;
     };
     cArray<cEdge> edges;
-    for (uint32 k = 0; k < count; k++)
+    uint32 base = 0;
+    for (uint32 c = 0; c < polyCount; c++)
     {
-        const cRasterPoint& p = points[k];
-        const cRasterPoint& q = points[(k + 1) % count];
-        if (p.y == q.y)
-            continue;
-        cEdge e;
-        if (p.y < q.y)
+        uint32 n = counts[c];
+        for (uint32 k = 0; (n >= 3) && (k < n); k++)
         {
-            e.xa = p.x; e.ya = p.y; e.xb = q.x; e.yb = q.y; e.dir = 1;
+            const cRasterPoint& p = points[base + k];
+            const cRasterPoint& q = points[base + (k + 1) % n];
+            if (p.y == q.y)
+                continue;
+            cEdge e;
+            if (p.y < q.y)
+            {
+                e.xa = p.x; e.ya = p.y; e.xb = q.x; e.yb = q.y; e.dir = 1;
+            }
+            else
+            {
+                e.xa = q.x; e.ya = q.y; e.xb = p.x; e.yb = p.y; e.dir = -1;
+            }
+            edges.append(e);
         }
-        else
-        {
-            e.xa = q.x; e.ya = q.y; e.xb = p.x; e.yb = p.y; e.dir = -1;
-        }
-        edges.append(e);
+        base += n;
     }
 
     // A crossing starts to count at the first pixel p with p + 0.5 >= x_c

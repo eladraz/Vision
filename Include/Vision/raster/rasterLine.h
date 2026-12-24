@@ -91,20 +91,8 @@ enum RasterBkMode
 };
 
 /*
- * class cRasterPoint
- * A logical point (signed 32 bit, like the Win32 POINT).
- */
-class cRasterPoint
-{
-public:
-    cRasterPoint() : x(0), y(0) {}
-    cRasterPoint(int32 px, int32 py) : x(px), y(py) {}
-    int32 x;
-    int32 y;
-};
-
-/*
  * class cRasterPen
+ *
  * A pen: the style word, the width, the raw pixel of the stroke and the miter
  * limit. The style word is the Win32 PS_* value of ExtCreatePen (style bits,
  * cap bits, join bits, PS_COSMETIC/PS_GEOMETRIC). A geometric pen of width 1
