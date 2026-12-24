@@ -77,6 +77,28 @@ jobs:
         working-directory: Vision/tests
         run: ./out/bin/vision_tests
 
+      # The font tests use only the committed fixtures, except test_fontReal, which runs
+      # against real X bitmap fonts and prints SKIP when VISION_FONT_PATH is not set. Install
+      # the fonts on the runner (nothing is committed) and run the whole suite once more.
+      - name: Run tests with real X fonts
+        if: matrix.os == 'ubuntu-latest' && matrix.cc == 'default'
+        working-directory: Vision/tests
+        run: |
+          set -o pipefail
+          sudo apt-get update
+          sudo apt-get install -y xfonts-base xfonts-75dpi
+          export VISION_FONT_PATH=/usr/share/fonts/X11/misc:/usr/share/fonts/X11/75dpi
+          ./out/bin/vision_tests | tee real-fonts.log
+          if grep -q 'SKIP: VISION_FONT_PATH' real-fonts.log; then
+            echo "test_fontReal was skipped"; exit 1
+          fi
+
+      # The Visual Studio project lists must name every source and test exactly once. This
+      # needs no compiler, so one job is enough.
+      - name: Check the Visual Studio project lists
+        if: matrix.os == 'ubuntu-latest' && matrix.cc == 'default' && matrix.build_type == 'Release'
+        run: bash Vision/scripts/check_vcxproj.sh
+
   msbuild-windows:
     name: MSBuild windows ${{ matrix.platform }} ${{ matrix.configuration }}
     runs-on: windows-latest
@@ -171,6 +193,22 @@ jobs:
         run: |
           cmake -S Vision -B Vision/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl
           cmake --build Vision/build --config ${{ matrix.build_type }} -j 4
+
+      - name: Build tests
+        run: |
+          cmake -S Vision/tests -B Vision/tests/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_PATH=${{ github.workspace }}/Vision
+          cmake --build Vision/tests/build --config ${{ matrix.build_type }} -j 4
+
+      # The tests read their data files from tests/data, so they run in Vision/tests. The
+      # multi-config generator puts the executable in a per-configuration directory.
+      - name: Run tests
+        shell: pwsh
+        working-directory: Vision/tests
+        run: |
+          $exe = Get-ChildItem -Recurse -Filter vision_tests.exe -Path out | Select-Object -First 1
+          if (-not $exe) { throw "vision_tests.exe not found" }
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   coverity:
     name: Coverity Scan
