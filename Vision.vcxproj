@@ -155,6 +155,8 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\image.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageBmp.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterSurface.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
       <PrecompiledHeader>Create</PrecompiledHeader>
     </ClCompile>
@@ -170,6 +172,9 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageBmp.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTypes.h" />
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h" />
   </ItemGroup>
   <ItemGroup>

@@ -95,7 +95,10 @@ add_executable(vision_tests
     test_image.cpp
     test_imageUtils.cpp
     test_layer.cpp
-    test_pixelDepths.cpp)
+    test_pixelDepths.cpp
+    test_rasterApi.cpp
+    test_rasterSurface.cpp
+    test_rasterOps.cpp)
 target_link_libraries(vision_tests ${VISION_LIB} ${XSTL_LIB} ${CMAKE_THREAD_LIBS_INIT})
 
 # The tests read data/... relative to this directory.

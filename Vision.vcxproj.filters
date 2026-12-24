@@ -14,6 +14,9 @@
     <Filter Include="Source Files\Vision\image">
       <UniqueIdentifier>{43B61641-D53B-43A0-9B33-A4D182CEAFEA}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Source Files\Vision\raster">
+      <UniqueIdentifier>{7c1d0e52-5a3b-4f0e-9d21-6b8e2a4f1c10}</UniqueIdentifier>
+    </Filter>
     <Filter Include="Header Files">
       <UniqueIdentifier>{7ADDC3DD-CBA1-4D54-9830-918DCCD5BD08}</UniqueIdentifier>
       <Extensions>h;hpp;hxx;hm;inl;inc</Extensions>
@@ -26,6 +29,9 @@
     </Filter>
     <Filter Include="Header Files\Vision\image">
       <UniqueIdentifier>{394F3BA9-A02A-40A2-800A-0DF2E92E8D51}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Header Files\Vision\raster">
+      <UniqueIdentifier>{5B6E2C1A-7D34-4F8B-9A10-3C2E8F4D6B71}</UniqueIdentifier>
     </Filter>
   </ItemGroup>
   <ItemGroup>
@@ -55,6 +61,12 @@
     </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp">
       <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterSurface.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\visionPrecompiled.cpp">
       <Filter>Source Files\Vision</Filter>
@@ -90,6 +102,15 @@
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h">
       <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTypes.h">
+      <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h">
       <Filter>Header Files\Vision</Filter>

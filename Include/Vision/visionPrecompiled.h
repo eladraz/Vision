@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2007, Elad Raz. All rights reserved.
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -60,5 +60,7 @@
 #include "Vision/image/image.h"
 #include "Vision/image/imageBmp.h"
 #include "Vision/image/imageGif.h"
+#include "Vision/raster/rasterTypes.h"
+#include "Vision/raster/rasterSurface.h"
 
 #endif // __TBA_STL_VISION_PRECOMPILED_H

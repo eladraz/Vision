@@ -170,6 +170,9 @@
     <ClCompile Include="test_imageUtils.cpp" />
     <ClCompile Include="test_layer.cpp" />
     <ClCompile Include="test_pixelDepths.cpp" />
+    <ClCompile Include="test_rasterApi.cpp" />
+    <ClCompile Include="test_rasterSurface.cpp" />
+    <ClCompile Include="test_rasterOps.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="tests.h" />

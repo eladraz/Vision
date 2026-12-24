@@ -71,6 +71,8 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/image/image.cpp
 	Source/Vision/image/imageBmp.cpp
 	Source/Vision/image/imageGif.cpp
+	Source/Vision/raster/rasterDraw.cpp
+	Source/Vision/raster/rasterSurface.cpp
 )
 
 # Source/Vision/visionPrecompiled.cpp is not built: it only exists for the precompiled header.
