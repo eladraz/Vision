@@ -448,6 +448,23 @@ void test_anchors()
     // DIV_UN8(127, 255) = 127, the source becomes 127; alpha = 127 + 0x80 = 0xFF.
     TESTS_ASSERT(pixelOf(RASTER_PICT_SATURATE, 0xFFFFFFFF, 0x80000000) == 0xFF7F7F7F);
 
+    // Blend modes (premultiplied W3C form). Difference of white on white is black; of white on black, white.
+    TESTS_ASSERT(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFFFFFFFF) == 0xFF000000);
+    TESTS_ASSERT(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFF000000) == 0xFFFFFFFF);
+    // Multiply of opaque 0.5 on opaque white is 0.5. Screen of opaque 0.5 on black is 0.5.
+    TESTS_ASSERT(pixelOf(RASTER_PICT_MULTIPLY, 0xFF808080, 0xFFFFFFFF) == 0xFF808080);
+    TESTS_ASSERT(pixelOf(RASTER_PICT_SCREEN, 0xFF808080, 0xFF000000) == 0xFF808080);
+    // With a transparent destination the blend term vanishes: the source colour stays, the alpha is Over's.
+    TESTS_ASSERT(pixelOf(RASTER_PICT_MULTIPLY, 0x80402010, 0x00000000) == 0x80402010);
+    // Non-separable: a source that has the destination's luminosity gives the destination back.
+    TESTS_ASSERT(pixelOf(RASTER_PICT_HSL_LUMINOSITY, 0xFF336699, 0xFF336699) == 0xFF336699);
+    // The operator range: the Porter-Duff set and the blend modes are computed, the gaps are not.
+    TESTS_ASSERT(rasterPictOpSupported(RASTER_PICT_SATURATE));
+    TESTS_ASSERT(!rasterPictOpSupported(RASTER_PICT_OP_COUNT));
+    TESTS_ASSERT(!rasterPictOpSupported(0x2f));
+    TESTS_ASSERT(rasterPictOpSupported(RASTER_PICT_HSL_LUMINOSITY));
+    TESTS_ASSERT(!rasterPictOpSupported(0x3f));
+
     // Component alpha Over: source opaque white, mask 0x80402010 (alpha 0x80, red
     // 0x40, green 0x20, blue 0x10) over opaque black: colours are the mask values,
     // alpha = 0x80 + MUL(0xFF, 255 - 0x80) = 0x80 + 0x7F.

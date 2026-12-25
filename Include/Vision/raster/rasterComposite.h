@@ -201,11 +201,38 @@ enum RasterPictOp
     RASTER_PICT_ATOP_REVERSE = 10,
     RASTER_PICT_XOR          = 11,
     RASTER_PICT_ADD          = 12,
-    RASTER_PICT_SATURATE     = 13
+    RASTER_PICT_SATURATE     = 13,
+    // Blend modes (PictOpMultiply..PictOpHSLLuminosity, 0x30..0x3e): the separable modes first, the four
+    // non-separable ones (hue, saturation, color, luminosity) last. Their formulas are in rasterComposite.cpp.
+    RASTER_PICT_MULTIPLY        = 0x30,
+    RASTER_PICT_SCREEN          = 0x31,
+    RASTER_PICT_OVERLAY         = 0x32,
+    RASTER_PICT_DARKEN          = 0x33,
+    RASTER_PICT_LIGHTEN         = 0x34,
+    RASTER_PICT_COLOR_DODGE     = 0x35,
+    RASTER_PICT_COLOR_BURN      = 0x36,
+    RASTER_PICT_HARD_LIGHT      = 0x37,
+    RASTER_PICT_SOFT_LIGHT      = 0x38,
+    RASTER_PICT_DIFFERENCE      = 0x39,
+    RASTER_PICT_EXCLUSION       = 0x3a,
+    RASTER_PICT_HSL_HUE         = 0x3b,
+    RASTER_PICT_HSL_SATURATION  = 0x3c,
+    RASTER_PICT_HSL_COLOR       = 0x3d,
+    RASTER_PICT_HSL_LUMINOSITY  = 0x3e
 };
 
-// The number of operators (0..13).
+// The number of Porter-Duff operators (0..13).
 #define RASTER_PICT_OP_COUNT 14
+
+// The first and last blend mode (the values of RasterPictOp above).
+#define RASTER_PICT_BLEND_FIRST 0x30
+#define RASTER_PICT_BLEND_LAST  0x3e
+
+// True for the operators the compositing engine computes: the Porter-Duff set and the blend modes.
+inline bool rasterPictOpSupported(uint32 op)
+{
+    return (op < RASTER_PICT_OP_COUNT) || (op >= RASTER_PICT_BLEND_FIRST && op <= RASTER_PICT_BLEND_LAST);
+}
 
 // Pixel formats of the compositing engine (see the header comment).
 enum RasterCompFormat

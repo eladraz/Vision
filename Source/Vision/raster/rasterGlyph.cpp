@@ -207,7 +207,7 @@ uint32 rasterCompositeGlyphs(RasterPictOp op,
                              const RasterCompFormat* maskFormat,
                              const RasterGlyphElt* elts, uint32 eltCount)
 {
-    if (((uint32)op >= RASTER_PICT_OP_COUNT) || dst.isSolid())
+    if (!rasterPictOpSupported((uint32)op) || dst.isSolid())
         XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
     if ((maskFormat != NULL) && (*maskFormat != RASTER_COMP_A8) &&
         (*maskFormat != RASTER_COMP_A1) && (*maskFormat != RASTER_COMP_A8R8G8B8))

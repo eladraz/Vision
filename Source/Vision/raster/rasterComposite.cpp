@@ -183,6 +183,9 @@ void writePixel(cRasterCompImage& dst, uint32 x, uint32 y, uint32 v)
     }
 }
 
+// The blend modes of combine() (defined after the Porter-Duff block).
+uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da);
+
 // One channel of the operator. sp = masked source channel, sa = masked source
 // alpha of this channel, dc = destination channel, da = destination alpha.
 uint32 combineChannel(RasterPictOp op, uint32 sp, uint32 sa, uint32 dc, uint32 da)
@@ -233,16 +236,227 @@ uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, b
 {
     uint32 sa0 = channelOf(s, 3);
     uint32 da = channelOf(d, 3);
-    uint32 result = 0;
+    uint32 sp[4];
+    uint32 sa[4];
+    uint32 dc[4];
     for (uint32 c = 0; c < 4; c++)
     {
         uint32 mc = 255;
         if (hasMask)
             mc = perChannel ? channelOf(mask, c) : channelOf(mask, 3);
-        uint32 sp = rasterMulUn8(channelOf(s, c), mc);
-        uint32 sa = rasterMulUn8(sa0, mc);
-        uint32 dc = channelOf(d, c);
-        result |= combineChannel(op, sp, sa, dc, da) << (8 * c);
+        sp[c] = rasterMulUn8(channelOf(s, c), mc);
+        sa[c] = rasterMulUn8(sa0, mc);
+        dc[c] = channelOf(d, c);
+    }
+    if (op >= RASTER_PICT_BLEND_FIRST)
+        return combineBlend(op, sp, sa, dc, da);
+    uint32 result = 0;
+    for (uint32 c = 0; c < 4; c++)
+        result |= combineChannel(op, sp[c], sa[c], dc[c], da) << (8 * c);
+    return result;
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Blend modes. The W3C compositing and blending formulas in premultiplied form. For
+// a colour channel with source alpha as, destination alpha ad, premultiplied source
+// sp and destination dc (in 0..1), with cs = sp/as and cb = dc/ad the unpremultiplied
+// colours, the result is
+//     sp*(1-ad) + dc*(1-as) + as*ad*B(cb, cs)
+// The alpha channel is the Over alpha. The separable modes use the channel's own
+// alpha; the non-separable ones (hue, saturation, colour, luminosity) need all three
+// colours and use the alpha of the pixel's source. Computed in double; the result
+// is rounded to the nearest 8-bit step.
+
+double sqrtD(double v);
+
+double clampUnit(double v)
+{
+    return (v < 0.0) ? 0.0 : ((v > 1.0) ? 1.0 : v);
+}
+
+uint32 toByte(double v)
+{
+    return (uint32)(clampUnit(v) * 255.0 + 0.5);
+}
+
+double screenD(double b, double s)
+{
+    return b + s - b * s;
+}
+
+double hardLightD(double b, double s)
+{
+    return (s <= 0.5) ? b * 2.0 * s : screenD(b, 2.0 * s - 1.0);
+}
+
+double softLightD(double b, double s)
+{
+    if (s <= 0.5)
+        return b - (1.0 - 2.0 * s) * b * (1.0 - b);
+    const double d = (b <= 0.25) ? ((16.0 * b - 12.0) * b + 4.0) * b : sqrtD(b);
+    return b + (2.0 * s - 1.0) * (d - b);
+}
+
+// B(cb, cs) of a separable mode.
+double separableBlend(RasterPictOp op, double cb, double cs)
+{
+    switch (op)
+    {
+    case RASTER_PICT_MULTIPLY:      return cb * cs;
+    case RASTER_PICT_SCREEN:        return screenD(cb, cs);
+    case RASTER_PICT_OVERLAY:       return hardLightD(cs, cb);
+    case RASTER_PICT_DARKEN:        return (cb < cs) ? cb : cs;
+    case RASTER_PICT_LIGHTEN:       return (cb > cs) ? cb : cs;
+    case RASTER_PICT_COLOR_DODGE:
+        if (cb == 0.0)
+            return 0.0;
+        if (cs >= 1.0)
+            return 1.0;
+        return clampUnit(cb / (1.0 - cs));
+    case RASTER_PICT_COLOR_BURN:
+        if (cb >= 1.0)
+            return 1.0;
+        if (cs <= 0.0)
+            return 0.0;
+        return 1.0 - clampUnit((1.0 - cb) / cs);
+    case RASTER_PICT_HARD_LIGHT:    return hardLightD(cb, cs);
+    case RASTER_PICT_SOFT_LIGHT:    return softLightD(cb, cs);
+    case RASTER_PICT_DIFFERENCE:    return (cb > cs) ? cb - cs : cs - cb;
+    case RASTER_PICT_EXCLUSION:     return cb + cs - 2.0 * cb * cs;
+    default:                        return 0.0;
+    }
+}
+
+double lumD(const double* c)
+{
+    return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+}
+
+double satD(const double* c)
+{
+    double hi = c[0];
+    double lo = c[0];
+    for (int i = 1; i < 3; i++)
+    {
+        if (c[i] > hi)
+            hi = c[i];
+        if (c[i] < lo)
+            lo = c[i];
+    }
+    return hi - lo;
+}
+
+// Brings the colour into 0..1 around its luminosity (W3C ClipColor).
+void clipColorD(double* c)
+{
+    const double l = lumD(c);
+    double lo = c[0];
+    double hi = c[0];
+    for (int i = 1; i < 3; i++)
+    {
+        if (c[i] < lo)
+            lo = c[i];
+        if (c[i] > hi)
+            hi = c[i];
+    }
+    if (lo < 0.0 && l - lo > 0.0)
+        for (int i = 0; i < 3; i++)
+            c[i] = l + (c[i] - l) * l / (l - lo);
+    if (hi > 1.0 && hi - l > 0.0)
+        for (int i = 0; i < 3; i++)
+            c[i] = l + (c[i] - l) * (1.0 - l) / (hi - l);
+}
+
+void setLumD(double* c, double l)
+{
+    const double d = l - lumD(c);
+    for (int i = 0; i < 3; i++)
+        c[i] += d;
+    clipColorD(c);
+}
+
+// W3C SetSat: the largest channel becomes s, the smallest 0, the middle one scaled between them.
+void setSatD(double* c, double s)
+{
+    int hi = 0;
+    for (int i = 1; i < 3; i++)
+        if (c[i] > c[hi])
+            hi = i;
+    int lo = (hi == 0) ? 1 : 0;
+    for (int i = 0; i < 3; i++)
+        if (i != hi && c[i] < c[lo])
+            lo = i;
+    const int mid = 3 - hi - lo;
+    if (c[hi] > c[lo])
+    {
+        c[mid] = (c[mid] - c[lo]) * s / (c[hi] - c[lo]);
+        c[hi] = s;
+    }
+    else
+    {
+        c[mid] = 0.0;
+        c[hi] = 0.0;
+    }
+    c[lo] = 0.0;
+}
+
+// B(cb, cs) of a non-separable mode, as a colour triple.
+void nonSeparableBlend(RasterPictOp op, const double* cb, const double* cs, double* out)
+{
+    for (int i = 0; i < 3; i++)
+        out[i] = (op == RASTER_PICT_HSL_SATURATION || op == RASTER_PICT_HSL_LUMINOSITY) ? cb[i] : cs[i];
+    switch (op)
+    {
+    case RASTER_PICT_HSL_HUE:
+        setSatD(out, satD(cb));
+        setLumD(out, lumD(cb));
+        break;
+    case RASTER_PICT_HSL_SATURATION:
+        setSatD(out, satD(cs));
+        setLumD(out, lumD(cb));
+        break;
+    case RASTER_PICT_HSL_COLOR:
+        setLumD(out, lumD(cb));
+        break;
+    case RASTER_PICT_HSL_LUMINOSITY:
+        setLumD(out, lumD(cs));
+        break;
+    default:
+        break;
+    }
+}
+
+// The four channels of a blend mode (sp, sa, dc: masked source and destination channels, da: destination alpha).
+uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da)
+{
+    const double ad = (double)da / 255.0;
+    const double as3 = (double)sa[3] / 255.0;
+    const bool separable = (op < RASTER_PICT_HSL_HUE);
+    double colour[3] = { 0.0, 0.0, 0.0 };
+    if (!separable)
+    {
+        double cs[3];
+        double cb[3];
+        for (int i = 0; i < 3; i++)
+        {
+            cs[i] = (as3 > 0.0) ? clampUnit((double)sp[i] / 255.0 / as3) : 0.0;
+            cb[i] = (ad > 0.0) ? clampUnit((double)dc[i] / 255.0 / ad) : 0.0;
+        }
+        nonSeparableBlend(op, cb, cs, colour);
+    }
+    uint32 result = toByte(as3 + ad - as3 * ad) << 24;
+    for (uint32 c = 0; c < 3; c++)
+    {
+        const double as = separable ? (double)sa[c] / 255.0 : as3;
+        double b = colour[c];
+        if (separable)
+        {
+            const double cs = (as > 0.0) ? clampUnit((double)sp[c] / 255.0 / as) : 0.0;
+            const double cb = (ad > 0.0) ? clampUnit((double)dc[c] / 255.0 / ad) : 0.0;
+            b = separableBlend(op, cb, cs);
+        }
+        const double v = (double)sp[c] / 255.0 * (1.0 - ad) + (double)dc[c] / 255.0 * (1.0 - as) + as * ad * b;
+        result |= toByte(v) << (8 * c);
     }
     return result;
 }
@@ -742,7 +956,7 @@ void rasterComposite(RasterPictOp op,
                      cRasterCompImage& dst, int32 dstX, int32 dstY,
                      uint32 width, uint32 height)
 {
-    if (((uint32)op >= RASTER_PICT_OP_COUNT) || dst.isSolid())
+    if (!rasterPictOpSupported((uint32)op) || dst.isSolid())
         XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
 
     const bool hasMask = (mask != NULL);
