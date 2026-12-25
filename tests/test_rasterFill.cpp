@@ -405,7 +405,11 @@ static void test_hugeFill()
                                     RASTER_FLOODFILLSURFACE));
     uint64 ms = cOS::getTickMilliseconds() - t0;
     cout << "flood fill 4000x4000: " << (uint32)ms << " ms" << endl;
+#ifndef _DEBUG
+    // Only optimized builds are held to the time bound: unoptimized code
+    // on a shared machine is too slow and too noisy for a wall-clock limit.
     TESTS_ASSERT(ms < 5000);
+#endif
     pixelFormat p = 0;
     TESTS_ASSERT(s.peekPixel((int32)size - 1, (int32)size - 1, p) && p == 2);
     TESTS_ASSERT(s.peekPixel(2000, 17, p) && p == 2);
