@@ -163,7 +163,7 @@
  *                stop the first colour applies, after the last stop the last colour. A
  *                t between stops k and k+1 (the last k with position <= t) interpolates
  *                the straight (non-premultiplied) 8 bit channels, alpha included, with
- *                w = ((t - pos_k) * 255) / (pos_k+1 - pos_k) and
+ *                w = round(255 * (t - pos_k) / (pos_k+1 - pos_k)), halves going down, and
  *                v = (vk * (255 - w) + vk1 * w + 127) / 255. The blended colour is then
  *                premultiplied per pixel (MUL_UN8 of each colour channel by alpha), so a
  *                stop pair with different alphas never blends premultiplied values. A

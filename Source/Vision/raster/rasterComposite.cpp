@@ -366,7 +366,8 @@ uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t)
     uint32 a = stopStraight(stops[k]);
     uint32 b = stopStraight(stops[k + 1]);
     int64 span = (int64)stops[k + 1].position - stops[k].position;
-    uint32 w = (uint32)(((t - stops[k].position) * 255) / span);
+    // w = round(255 * (t - pos_k) / span), halves going down.
+    uint32 w = (uint32)((((t - stops[k].position) * 255) * 2 + span - 1) / (2 * span));
     uint32 out = 0;
     for (uint32 c = 0; c < 4; c++)
     {

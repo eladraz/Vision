@@ -284,6 +284,47 @@ void test_a1()
     TESTS_ASSERT(s.equals(zero));
 }
 
+// A triangle is rasterized as its split trapezoids: rasterAddTriangles equals
+// rasterTriangleToTrapezoids followed by rasterAddTrapezoids, for triangles whose middle
+// vertex lies on either side, with fractional coordinates, and for every vertex order.
+void test_triangle_split()
+{
+    const cRasterFixedPoint cases[2][3] = {
+        // middle vertex (by y) on the right of the long edge
+        { cRasterFixedPoint(ONE / 4, ONE / 2), cRasterFixedPoint(13 * ONE / 2, 13 * ONE / 4),
+          cRasterFixedPoint(7 * ONE / 4, 7 * ONE) },
+        // middle vertex on the left of the long edge
+        { cRasterFixedPoint(7 * ONE, ONE), cRasterFixedPoint(ONE / 2, 9 * ONE / 2),
+          cRasterFixedPoint(3 * ONE, 27 * ONE / 4) } };
+
+    for (uint32 k = 0; k < 2; k++)
+    {
+        const cRasterFixedPoint* p = cases[k];
+        cRasterFixedTriangle tri(p[0], p[1], p[2]);
+        cTrapMask direct(RASTER_COMP_A8, 10, 10);
+        rasterAddTriangles(direct.image(), 0, 0, &tri, 1);
+
+        cRasterFixedTrapezoid parts[2];
+        uint32 n = rasterTriangleToTrapezoids(tri, parts);
+        TESTS_ASSERT(n == 2);
+        cTrapMask split(RASTER_COMP_A8, 10, 10);
+        rasterAddTrapezoids(split.image(), 0, 0, parts, n);
+        TESTS_ASSERT(direct.sameAs(split));
+
+        // The vertex order does not change the coverage.
+        cRasterFixedTriangle orders[5] = {
+            cRasterFixedTriangle(p[1], p[2], p[0]), cRasterFixedTriangle(p[2], p[0], p[1]),
+            cRasterFixedTriangle(p[0], p[2], p[1]), cRasterFixedTriangle(p[2], p[1], p[0]),
+            cRasterFixedTriangle(p[1], p[0], p[2]) };
+        for (uint32 o = 0; o < 5; o++)
+        {
+            cTrapMask again(RASTER_COMP_A8, 10, 10);
+            rasterAddTriangles(again.image(), 0, 0, &orders[o], 1);
+            TESTS_ASSERT(again.sameAs(direct));
+        }
+    }
+}
+
 void test_strip_fan()
 {
     // Five points; the strip and the fan are compared with the explicit triangles.
@@ -421,6 +462,7 @@ public:
         test_saturation();
         test_a1();
         test_strip_fan();
+        test_triangle_split();
         test_composite();
         test_composite_source_offset();
         test_timing();

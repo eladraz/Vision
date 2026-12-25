@@ -276,7 +276,7 @@ uint32 refPremultiply(uint32 c)
 }
 
 // The gradient colour at t (16.16, 0..65536): the last stop with position <= t, then
-// the per channel blend of the straight colours with w = ((t - p) * 255) / span, then
+// the per channel blend of the straight colours with w = round(255 * (t - p) / span), then
 // the premultiplication of the blend.
 uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
 {
@@ -293,7 +293,7 @@ uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
     uint32 a = refStraight(st[k]);
     uint32 b = refStraight(st[k + 1]);
     int64 span = st[k + 1].position - st[k].position;
-    uint32 w = (uint32)(((t - st[k].position) * 255) / span);
+    uint32 w = (uint32)((((t - st[k].position) * 255) * 2 + span - 1) / (2 * span));
     uint32 out = 0;
     for (uint32 c = 0; c < 4; c++)
     {
@@ -749,12 +749,12 @@ void test_conical(cCounts& counts)
     cTestBuf dst(16, 16);
     compositeSrc(con, 0, 0, dst);
     check(dst, 12, 8, 0xFF000000u, counts);   // east
-    check(dst, 8, 4, 0xFF3F3F3Fu, counts);    // north, 16384 -> 63
+    check(dst, 8, 4, 0xFF404040u, counts);    // north, 16384 -> 63.75 -> 64
     check(dst, 4, 8, 0xFF7F7F7Fu, counts);    // west, 32768 -> 127
     check(dst, 8, 12, 0xFFBFBFBFu, counts);   // south, 49152 -> 191
-    // The diagonal north-east (d = (4, -4)) is at t = 1/8: 8192 -> 31. The south-east
+    // The diagonal north-east (d = (4, -4)) is at t = 1/8: 8192 -> 31.9 -> 32. The south-east
     // diagonal (d = (4, 4)) is at t = 7/8: 57344 -> 223.
-    check(dst, 12, 4, 0xFF1F1F1Fu, counts);
+    check(dst, 12, 4, 0xFF202020u, counts);
     check(dst, 12, 12, 0xFFDFDFDFu, counts);
     counts.calls++;
 
@@ -764,14 +764,14 @@ void test_conical(cCounts& counts)
     cTestBuf dst90(16, 16);
     compositeSrc(con90, 0, 0, dst90);
     check(dst90, 12, 8, 0xFFBFBFBFu, counts);
-    check(dst90, 4, 8, 0xFF3F3F3Fu, counts);   // west: 1/2 - 1/4 = 1/4
+    check(dst90, 4, 8, 0xFF404040u, counts);   // west: 1/2 - 1/4 = 1/4, 16384 -> 64
     counts.calls++;
 }
 
 // Stops with different alphas blend in straight alpha. (0: 0xff000000) to (1: 0x00ffffff)
 // at t = 0.5: the straight blend is 0x80 7f7f7f7f (alpha 128, channels 127), premultiplied
 // by MUL_UN8 with 0x80 gives 0x80404040. The reverse ramp (0: opaque white, 1: transparent
-// black) at t = 0.25 has straight 0xc0c0c0c0 (w = 63), premultiplied: 0xc0919191.
+// black) at t = 0.25 has straight 0xbfbfbfbf (w = 64), premultiplied: 0xbf8f8f8f.
 void test_straightStops(cCounts& counts)
 {
     RasterGradientStop ab[2];
@@ -801,7 +801,7 @@ void test_straightStops(cCounts& counts)
         fix(0.0), fix(0.0), fix(2.0), fix(0.0), wt, 2, RASTER_COMP_REPEAT_NONE);
     cTestBuf dst2(1, 1);
     compositeSrc(ramp2, 0, 0, dst2);
-    check(dst2, 0, 0, 0xC0919191u, counts);
+    check(dst2, 0, 0, 0xBF8F8F8Fu, counts);
     counts.calls++;
 }
 
@@ -809,11 +809,8 @@ void test_straightStops(cCounts& counts)
 // NONE, black to white, Src onto a 32 x 32 ARGB32 destination. On row y = 16 the pixel
 // centres x = 20..23 are at t = 0.129, 0.379, 0.629, 0.879: the larger root of the
 // quadratic (t = 4.1 .. 4.4) is outside [0, 1] and the smaller root is the one used. The
-// reference gives 0xff212121, 0xff616161, 0xffa0a0a0, 0xffe0e0e0 for these pixels. Pixels
-// 22 and 23 match exactly. Pixels 20 and 21 are one step lower in this model (0x20 and
-// 0x60): the parameter is floor(s * 65536) and the blend floors w, while the reference
-// rounds the colour to the nearest step there. The two values are pinned so that any
-// change of the radial model shows up; the rounding is not decided here.
+// reference gives 0xff212121, 0xff616161, 0xffa0a0a0, 0xffe0e0e0 for these pixels, and
+// the blend weight is rounded to the nearest step, which gives the same four values.
 void test_radialTwoCircles(cCounts& counts)
 {
     RasterGradientStop bw[2];
@@ -828,8 +825,8 @@ void test_radialTwoCircles(cCounts& counts)
         RASTER_COMP_REPEAT_NONE);
     cTestBuf dst(32, 32);
     compositeSrc(rad, 0, 0, dst);
-    check(dst, 20, 16, 0xFF202020u, counts);
-    check(dst, 21, 16, 0xFF606060u, counts);
+    check(dst, 20, 16, 0xFF212121u, counts);
+    check(dst, 21, 16, 0xFF616161u, counts);
     check(dst, 22, 16, 0xFFA0A0A0u, counts);
     check(dst, 23, 16, 0xFFE0E0E0u, counts);
     counts.calls++;
