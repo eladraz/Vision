@@ -332,17 +332,25 @@ bool gradientRepeat(RasterCompRepeat repeat, int64& t)
     return false;
 }
 
-// A stop colour as premultiplied 8 bit ARGB: c >> 8, then MUL_UN8 by the alpha.
-uint32 stopColor(const RasterGradientStop& s)
+// A stop colour as straight (non-premultiplied) 8 bit ARGB: c >> 8 of each channel.
+uint32 stopStraight(const RasterGradientStop& s)
 {
-    uint32 a = s.alpha >> 8;
-    uint32 r = rasterMulUn8(s.red >> 8, a);
-    uint32 g = rasterMulUn8(s.green >> 8, a);
-    uint32 b = rasterMulUn8(s.blue >> 8, a);
+    return ((uint32)(s.alpha >> 8) << 24) | ((uint32)(s.red >> 8) << 16) |
+           ((uint32)(s.green >> 8) << 8) | (uint32)(s.blue >> 8);
+}
+
+// A straight 8 bit ARGB colour as premultiplied: each colour channel is MUL_UN8 by alpha.
+uint32 premultiply(uint32 straight)
+{
+    uint32 a = straight >> 24;
+    uint32 r = rasterMulUn8((straight >> 16) & 0xFF, a);
+    uint32 g = rasterMulUn8((straight >> 8) & 0xFF, a);
+    uint32 b = rasterMulUn8(straight & 0xFF, a);
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
-// The colour at t (16.16, 0..65536) of a sorted stop list with count > 0.
+// The colour at t (16.16, 0..65536) of a sorted stop list with count > 0. The stops are
+// blended in straight alpha, and the result is premultiplied once, per pixel.
 uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t)
 {
     uint32 n = stops.getSize();
@@ -353,10 +361,10 @@ uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t)
             k = i;
     }
     if ((k == n) || (k == n - 1))
-        return stopColor(stops[(k == n) ? 0 : n - 1]);
+        return premultiply(stopStraight(stops[(k == n) ? 0 : n - 1]));
 
-    uint32 a = stopColor(stops[k]);
-    uint32 b = stopColor(stops[k + 1]);
+    uint32 a = stopStraight(stops[k]);
+    uint32 b = stopStraight(stops[k + 1]);
     int64 span = (int64)stops[k + 1].position - stops[k].position;
     uint32 w = (uint32)(((t - stops[k].position) * 255) / span);
     uint32 out = 0;
@@ -366,7 +374,7 @@ uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t)
         uint32 vb = channelOf(b, c);
         out |= ((va * (255 - w) + vb * w + 127) / 255) << (8 * c);
     }
-    return out;
+    return premultiply(out);
 }
 
 // Bilinear sample at (x1, y1) = (X - 0.5, Y - 0.5) in 16.16.
@@ -453,6 +461,8 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
                 }
             }
         }
+        // The larger root first. A root with r(s) < 0 is not a circle, and with repeat
+        // NONE a root outside [0, 1] is transparent, so the smaller root is tried then.
         for (int i = 0; i < roots; i++)
         {
             if (r1 + s[i] * dr < 0.0)
@@ -461,15 +471,16 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
             if ((double)t > s[i] * FIX_ONE)
                 t--;
             if (!gradientRepeat(repeat, t))
-                return 0;
+                continue;
             return gradientColor(stops, t);
         }
         return 0;
     }
 
-    // CONICAL: the angle of (p - c) in turns, minus the start angle, modulo one turn.
+    // CONICAL: the counter-clockwise angle of (p - c) on the screen in turns, minus the
+    // start angle, modulo one turn. Y grows downwards, so the y difference is negated.
     const double PI = 3.14159265358979323846;
-    double ang = atan2D(py - g[1] * scale, px - g[0] * scale) / (2.0 * PI);
+    double ang = atan2D(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
     double start = (double)g[2] * scale / 360.0;
     double u = ang - start;
     double fl = (double)(int64)u;

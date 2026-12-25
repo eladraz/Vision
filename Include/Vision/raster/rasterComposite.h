@@ -138,15 +138,20 @@
  *                LINEAR  t = ((p - p1) . (p2 - p1)) / |p2 - p1|^2, computed in 64 bit as
  *                        a / (b >> 16) with a = (p - p1).(p2 - p1), b = |p2 - p1|^2
  *                        in 32.32 (a zero-length gradient, b == 0, uses t = 0).
- *                RADIAL  the largest s with |p - c(s)| = r(s) and r(s) >= 0, where
- *                        c(s) = c1 + s (c2 - c1) and r(s) = r1 + s (r2 - r1). It is the
- *                        larger root of A s^2 - 2 B s + C = 0 (A = |c2-c1|^2 - dr^2,
- *                        B = (p-c1).(c2-c1) + r1 dr, C = |p-c1|^2 - r1^2) that gives
- *                        r(s) >= 0. Computed in double and t = floor(s * 65536). No
- *                        valid root gives transparent. This is not pixman's fixed-point
- *                        solver: a result may differ from pixman by one colour step.
- *                CONICAL t = fraction of the angle of (p - c) measured with atan2(dy, dx)
- *                        (y down, in turns), minus the start angle / 360, taken modulo 1.
+ *                RADIAL  the roots s of |p - c(s)| = r(s), where c(s) = c1 + s (c2 - c1)
+ *                        and r(s) = r1 + s (r2 - r1): the roots of A s^2 - 2 B s + C = 0
+ *                        (A = |c2-c1|^2 - dr^2, B = (p-c1).(c2-c1) + r1 dr,
+ *                        C = |p-c1|^2 - r1^2), larger first. The first root with
+ *                        r(s) >= 0 whose parameter is accepted by the repeat mode is used:
+ *                        with NONE that is a root in [0, 1], so a larger root outside
+ *                        [0, 1] falls back to the smaller one. Computed in double and
+ *                        t = floor(s * 65536). No accepted root gives transparent. This is
+ *                        not the reference's fixed-point solver: a colour may differ from
+ *                        it by one step.
+ *                CONICAL t = fraction of the counter-clockwise (on screen) angle of (p - c),
+ *                        atan2(-dy, dx) with dy = p.y - c.y, in turns, minus the start
+ *                        angle / 360, taken modulo 1. So the point below the centre (dy > 0,
+ *                        dx = 0) with start 0 is t = 3/4, and the point above it is t = 1/4.
  *                        Computed in double. The repeat mode has no effect (t is always
  *                        one turn).
  *                The repeat mode acts on t for LINEAR and RADIAL: NONE is transparent
@@ -157,9 +162,12 @@
  *                c >> 8 and is premultiplied with MUL_UN8 by its alpha. Before the first
  *                stop the first colour applies, after the last stop the last colour. A
  *                t between stops k and k+1 (the last k with position <= t) interpolates
- *                the premultiplied channels with w = ((t - pos_k) * 255) / (pos_k+1 -
- *                pos_k) and v = (vk * (255 - w) + vk1 * w + 127) / 255. A hard stop
- *                (equal positions) takes the later colour. Zero stops: transparent.
+ *                the straight (non-premultiplied) 8 bit channels, alpha included, with
+ *                w = ((t - pos_k) * 255) / (pos_k+1 - pos_k) and
+ *                v = (vk * (255 - w) + vk1 * w + 127) / 255. The blended colour is then
+ *                premultiplied per pixel (MUL_UN8 of each colour channel by alpha), so a
+ *                stop pair with different alphas never blends premultiplied values. A
+ *                hard stop (equal positions) takes the later colour. Zero stops: transparent.
  *                Positions and coordinates are 16.16; the arithmetic is exact for
  *                coordinates below 2^15 pixels.
  *

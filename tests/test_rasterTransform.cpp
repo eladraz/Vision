@@ -258,18 +258,26 @@ uint32 refBilinear(const cTestBuf& b, int64 fx, int64 fy, RasterCompRepeat repea
     return out;
 }
 
-// The premultiplied 8 bit colour of a stop.
-uint32 refStop(const RasterGradientStop& s)
+// The straight 8 bit colour of a stop (alpha, red, green, blue).
+uint32 refStraight(const RasterGradientStop& s)
 {
-    uint32 a = s.alpha >> 8;
-    uint32 r = refMul(s.red >> 8, a);
-    uint32 g = refMul(s.green >> 8, a);
-    uint32 b = refMul(s.blue >> 8, a);
+    return ((uint32)(s.alpha >> 8) << 24) | ((uint32)(s.red >> 8) << 16) |
+           ((uint32)(s.green >> 8) << 8) | (uint32)(s.blue >> 8);
+}
+
+// The premultiplied 8 bit colour of a straight one.
+uint32 refPremultiply(uint32 c)
+{
+    uint32 a = c >> 24;
+    uint32 r = refMul((c >> 16) & 0xFF, a);
+    uint32 g = refMul((c >> 8) & 0xFF, a);
+    uint32 b = refMul(c & 0xFF, a);
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
 // The gradient colour at t (16.16, 0..65536): the last stop with position <= t, then
-// the per channel blend with w = ((t - p) * 255) / span.
+// the per channel blend of the straight colours with w = ((t - p) * 255) / span, then
+// the premultiplication of the blend.
 uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
 {
     int64 k = -1;
@@ -279,11 +287,11 @@ uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
             k = i;
     }
     if (k < 0)
-        return refStop(st[0]);
+        return refPremultiply(refStraight(st[0]));
     if (k == (int64)n - 1)
-        return refStop(st[n - 1]);
-    uint32 a = refStop(st[k]);
-    uint32 b = refStop(st[k + 1]);
+        return refPremultiply(refStraight(st[n - 1]));
+    uint32 a = refStraight(st[k]);
+    uint32 b = refStraight(st[k + 1]);
     int64 span = st[k + 1].position - st[k].position;
     uint32 w = (uint32)(((t - st[k].position) * 255) / span);
     uint32 out = 0;
@@ -293,7 +301,7 @@ uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
         uint32 vb = (b >> (8 * c)) & 0xFF;
         out |= ((va * (255 - w) + vb * w + 127) / 255) << (8 * c);
     }
-    return out;
+    return refPremultiply(out);
 }
 
 // The gradient repeat of t: false is transparent.
@@ -734,26 +742,96 @@ void test_conical(cCounts& counts)
     two[1].alpha = 0xFFFF;
 
     // Centre (8.5, 8.5), start angle 0: the four axis rays of pixels at distance 4.
-    // East t = 0, south t = 1/4, west t = 1/2, north t = 3/4 (atan2 is exact on axes).
+    // The angle is counter-clockwise on the screen: east t = 0, north t = 1/4 (y is
+    // smaller), west t = 1/2, south t = 3/4 (y is larger). atan2 is exact on the axes.
     cRasterCompImage con = cRasterCompImage::makeConicalGradient(
         fix(8.5), fix(8.5), 0, two, 2, RASTER_COMP_REPEAT_PAD);
     cTestBuf dst(16, 16);
     compositeSrc(con, 0, 0, dst);
     check(dst, 12, 8, 0xFF000000u, counts);   // east
-    check(dst, 8, 12, 0xFF3F3F3Fu, counts);   // south, 16384 -> 63
+    check(dst, 8, 4, 0xFF3F3F3Fu, counts);    // north, 16384 -> 63
     check(dst, 4, 8, 0xFF7F7F7Fu, counts);    // west, 32768 -> 127
-    check(dst, 8, 4, 0xFFBFBFBFu, counts);    // north, 49152 -> 191
-    // The diagonal south-east (d = (4, 4)) is at t = 1/8: 8192 -> 31.
-    check(dst, 12, 12, 0xFF1F1F1Fu, counts);
+    check(dst, 8, 12, 0xFFBFBFBFu, counts);   // south, 49152 -> 191
+    // The diagonal north-east (d = (4, -4)) is at t = 1/8: 8192 -> 31. The south-east
+    // diagonal (d = (4, 4)) is at t = 7/8: 57344 -> 223.
+    check(dst, 12, 4, 0xFF1F1F1Fu, counts);
+    check(dst, 12, 12, 0xFFDFDFDFu, counts);
     counts.calls++;
 
-    // Start angle 90 degrees: the east ray is t = 3/4.
+    // Start angle 90 degrees: the east ray is t = 3/4 (counter-clockwise from north).
     cRasterCompImage con90 = cRasterCompImage::makeConicalGradient(
         fix(8.5), fix(8.5), 90 * 65536, two, 2, RASTER_COMP_REPEAT_NONE);
     cTestBuf dst90(16, 16);
     compositeSrc(con90, 0, 0, dst90);
     check(dst90, 12, 8, 0xFFBFBFBFu, counts);
     check(dst90, 4, 8, 0xFF3F3F3Fu, counts);   // west: 1/2 - 1/4 = 1/4
+    counts.calls++;
+}
+
+// Stops with different alphas blend in straight alpha. (0: 0xff000000) to (1: 0x00ffffff)
+// at t = 0.5: the straight blend is 0x80 7f7f7f7f (alpha 128, channels 127), premultiplied
+// by MUL_UN8 with 0x80 gives 0x80404040. The reverse ramp (0: opaque white, 1: transparent
+// black) at t = 0.25 has straight 0xc0c0c0c0 (w = 63), premultiplied: 0xc0919191.
+void test_straightStops(cCounts& counts)
+{
+    RasterGradientStop ab[2];
+    ab[0].position = 0;
+    ab[0].red = ab[0].green = ab[0].blue = 0;
+    ab[0].alpha = 0xFFFF;
+    ab[1].position = 65536;
+    ab[1].red = ab[1].green = ab[1].blue = 0xFFFF;
+    ab[1].alpha = 0;
+
+    // Linear from x = 0 to x = 1: the pixel centre 0.5 is t = 0.5.
+    cRasterCompImage ramp = cRasterCompImage::makeLinearGradient(
+        fix(0.0), fix(0.0), fix(1.0), fix(0.0), ab, 2, RASTER_COMP_REPEAT_NONE);
+    cTestBuf dst(1, 1);
+    compositeSrc(ramp, 0, 0, dst);
+    check(dst, 0, 0, 0x80404040u, counts);
+
+    // Linear from x = 0 to x = 2: the pixel centre 0.5 is t = 0.25.
+    RasterGradientStop wt[2];
+    wt[0].position = 0;
+    wt[0].red = wt[0].green = wt[0].blue = 0xFFFF;
+    wt[0].alpha = 0xFFFF;
+    wt[1].position = 65536;
+    wt[1].red = wt[1].green = wt[1].blue = 0;
+    wt[1].alpha = 0;
+    cRasterCompImage ramp2 = cRasterCompImage::makeLinearGradient(
+        fix(0.0), fix(0.0), fix(2.0), fix(0.0), wt, 2, RASTER_COMP_REPEAT_NONE);
+    cTestBuf dst2(1, 1);
+    compositeSrc(ramp2, 0, 0, dst2);
+    check(dst2, 0, 0, 0xC0919191u, counts);
+    counts.calls++;
+}
+
+// Two circles of equal radius 8, the inner centre (12, 16) and the outer (16, 16), repeat
+// NONE, black to white, Src onto a 32 x 32 ARGB32 destination. On row y = 16 the pixel
+// centres x = 20..23 are at t = 0.129, 0.379, 0.629, 0.879: the larger root of the
+// quadratic (t = 4.1 .. 4.4) is outside [0, 1] and the smaller root is the one used. The
+// reference gives 0xff212121, 0xff616161, 0xffa0a0a0, 0xffe0e0e0 for these pixels. Pixels
+// 22 and 23 match exactly. Pixels 20 and 21 are one step lower in this model (0x20 and
+// 0x60): the parameter is floor(s * 65536) and the blend floors w, while the reference
+// rounds the colour to the nearest step there. The two values are pinned so that any
+// change of the radial model shows up; the rounding is not decided here.
+void test_radialTwoCircles(cCounts& counts)
+{
+    RasterGradientStop bw[2];
+    bw[0].position = 0;
+    bw[0].red = bw[0].green = bw[0].blue = 0;
+    bw[0].alpha = 0xFFFF;
+    bw[1].position = 65536;
+    bw[1].red = bw[1].green = bw[1].blue = 0xFFFF;
+    bw[1].alpha = 0xFFFF;
+    cRasterCompImage rad = cRasterCompImage::makeRadialGradient(
+        fix(12.0), fix(16.0), fix(8.0), fix(16.0), fix(16.0), fix(8.0), bw, 2,
+        RASTER_COMP_REPEAT_NONE);
+    cTestBuf dst(32, 32);
+    compositeSrc(rad, 0, 0, dst);
+    check(dst, 20, 16, 0xFF202020u, counts);
+    check(dst, 21, 16, 0xFF606060u, counts);
+    check(dst, 22, 16, 0xFFA0A0A0u, counts);
+    check(dst, 23, 16, 0xFFE0E0E0u, counts);
     counts.calls++;
 }
 
@@ -794,7 +872,9 @@ public:
         test_degenerate(counts);
         test_linear(counts);
         test_radial(counts);
+        test_radialTwoCircles(counts);
         test_conical(counts);
+        test_straightStops(counts);
         cout << "rasterTransform: " << counts.calls << " calls, " << counts.pixels
              << " pixels compared, " << counts.mismatches << " mismatches" << endl;
         TESTS_ASSERT(counts.mismatches == 0);
