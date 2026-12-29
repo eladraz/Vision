@@ -177,6 +177,16 @@ if(NOT VISION_SIMD)
 	add_definitions(-DVISION_NO_SIMD)
 endif()
 
+# The arm64 NEON row kernels (rasterKernelsNeon.cpp) are built for arm64 targets only.
+set(VISION_TARGET_ARM64 FALSE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$" OR CMAKE_OSX_ARCHITECTURES MATCHES "arm64")
+	set(VISION_TARGET_ARM64 TRUE)
+endif()
+if(VISION_SIMD AND VISION_TARGET_ARM64)
+	list(APPEND VISION_LIB_FILES Source/Vision/raster/rasterKernelsNeon.cpp)
+	add_definitions(-DVISION_HAVE_NEON_KERNELS)
+endif()
+
 include_directories(${XSTL_PATH}/Include)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)
 

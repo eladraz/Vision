@@ -1,0 +1,363 @@
+/*
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright notice,
+ * this list of conditions and the following disclaimer in the documentation
+ * and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its contributors
+ * may be used to endorse or promote products derived from this software
+ * without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE
+ */
+
+
+/*
+ * rasterKernelsNeon.cpp
+ *
+ * The arm64 NEON row kernels of the compositing engine (see rasterKernels.h). The
+ * class is compiled only when VISION_HAVE_NEON_KERNELS is defined (CMake: VISION_SIMD
+ * on an arm64 target); on other targets this file is empty.
+ *
+ * A vector holds four pixels: the 16 bytes lane 4p + c is channel c (B, G, R, A) of
+ * pixel p, the memory order of 0xAARRGGBB on little endian. The arithmetic is the
+ * scalar arithmetic lane by lane:
+ *   - rasterMulUn8(a, b) = (t + (t >> 8)) >> 8 with t = a * b + 128, computed in
+ *     16-bit lanes (a * b + 128 <= 65153 fits, and t + (t >> 8) <= 65407 fits).
+ *   - rasterAddUn8 is the unsigned saturating byte add (vqaddq_u8).
+ *   - 255 - x is the bitwise complement (vmvnq_u8).
+ * Two identities of the multiply, checked for every byte value, let the kernels skip
+ * the multiply by a full mask: mul(x, 255) == x and mul(x, 0) == 0.
+ * SATURATE needs a per-lane division and is left to the scalar kernel. Row tails
+ * (fewer than four pixels) are also left to the scalar kernel.
+ *
+ * Author: Elad Raz <e@eladraz.com>
+ */
+
+#include "Vision/visionPrecompiled.h"
+#include "Vision/raster/internal/rasterKernels.h"
+
+#if defined(VISION_HAVE_NEON_KERNELS) && !defined(VISION_NO_SIMD) && (defined(__aarch64__) || defined(_M_ARM64))
+
+#if defined(_MSC_VER)
+#include <arm64_neon.h>
+#else
+#include <arm_neon.h>
+#endif
+
+namespace {
+
+// The NEON kernels.
+class cRasterKernelsNeon final : public cRasterKernelsScalar
+{
+public:
+    virtual RasterSimdLevel level() const override
+    {
+        return RASTER_SIMD_NEON;
+    }
+
+    virtual void composeRow(RasterPictOp op, uint32* dst, const uint32* src, const uint32* mask,
+                            bool maskPerChannel, uint32 n) const override;
+    virtual void overSolidRow(uint32* dst, uint32 solid, uint32 n) const override;
+    virtual void overRow(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void overMaskSolidRow(uint32* dst, uint32 solid, const uint8* mask,
+                                  uint32 n) const override;
+    virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const override;
+    virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                          uint32 n) const override
+    {
+        rasterKernelsNeonRopRow32(dst, src, pattern, rop3, n);
+    }
+    virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                             uint32 n) const override
+    {
+        rasterKernelsNeonGatherRow32(dst, src, idx, n);
+    }
+};
+
+// The mask kinds of the composite kernels.
+enum {
+    NEON_MASK_NONE      = 0,
+    NEON_MASK_ALPHA     = 1,    // one alpha byte per pixel, broadcast to its four channels
+    NEON_MASK_COMPONENT = 2     // one mask channel per source channel
+};
+
+// Lane indices that broadcast the alpha byte of each pixel to its four lanes.
+inline uint8x16_t alphaIndex()
+{
+    static const uint8 index[16] = { 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15 };
+    return vld1q_u8(index);
+}
+
+// Lane indices that broadcast byte p of a 32 bit word to the four lanes of pixel p.
+inline uint8x16_t byteToPixelIndex()
+{
+    static const uint8 index[16] = { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3 };
+    return vld1q_u8(index);
+}
+
+inline uint8x16_t loadPixels(const uint32* p)
+{
+    return vreinterpretq_u8_u32(vld1q_u32(p));
+}
+
+inline void storePixels(uint32* p, uint8x16_t v)
+{
+    vst1q_u32(p, vreinterpretq_u32_u8(v));
+}
+
+// rasterMulUn8 on sixteen lanes.
+inline uint8x16_t mulUn8(uint8x16_t a, uint8x16_t b)
+{
+    const uint16x8_t round = vdupq_n_u16(0x80);
+    uint16x8_t lo = vaddq_u16(vmull_u8(vget_low_u8(a), vget_low_u8(b)), round);
+    uint16x8_t hi = vaddq_u16(vmull_u8(vget_high_u8(a), vget_high_u8(b)), round);
+    lo = vshrq_n_u16(vaddq_u16(lo, vshrq_n_u16(lo, 8)), 8);
+    hi = vshrq_n_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), 8);
+    return vcombine_u8(vmovn_u16(lo), vmovn_u16(hi));
+}
+
+// One Porter-Duff operator on sixteen lanes (the lanes of combineChannel()). sp and sa
+// are the masked source channel and masked source alpha, dc the destination channel and
+// da the destination alpha of the lane. OP is a RasterPictOp below RASTER_PICT_SATURATE.
+template <int OP>
+inline uint8x16_t combineVec(uint8x16_t sp, uint8x16_t sa, uint8x16_t dc, uint8x16_t da)
+{
+    switch (OP)
+    {
+    case RASTER_PICT_CLEAR:
+        return vdupq_n_u8(0);
+    case RASTER_PICT_SRC:
+        return sp;
+    case RASTER_PICT_DST:
+        return dc;
+    case RASTER_PICT_OVER:
+        return vqaddq_u8(sp, mulUn8(dc, vmvnq_u8(sa)));
+    case RASTER_PICT_OVER_REVERSE:
+        return vqaddq_u8(mulUn8(sp, vmvnq_u8(da)), dc);
+    case RASTER_PICT_IN:
+        return mulUn8(sp, da);
+    case RASTER_PICT_IN_REVERSE:
+        return mulUn8(dc, sa);
+    case RASTER_PICT_OUT:
+        return mulUn8(sp, vmvnq_u8(da));
+    case RASTER_PICT_OUT_REVERSE:
+        return mulUn8(dc, vmvnq_u8(sa));
+    case RASTER_PICT_ATOP:
+        return vqaddq_u8(mulUn8(sp, da), mulUn8(dc, vmvnq_u8(sa)));
+    case RASTER_PICT_ATOP_REVERSE:
+        return vqaddq_u8(mulUn8(sp, vmvnq_u8(da)), mulUn8(dc, sa));
+    case RASTER_PICT_XOR:
+        return vqaddq_u8(mulUn8(sp, vmvnq_u8(da)), mulUn8(dc, vmvnq_u8(sa)));
+    case RASTER_PICT_ADD:
+        return vqaddq_u8(sp, dc);
+    default:
+        break;
+    }
+    return vdupq_n_u8(0);
+}
+
+// dst[i] = op(src[i], mask[i], dst[i]) for the four pixels of each step. mask is NULL
+// for NEON_MASK_NONE. The tail goes through the scalar kernel.
+template <int OP, int MASK>
+void composeRowT(uint32* dst, const uint32* src, const uint32* mask, uint32 n)
+{
+    uint32 i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        uint8x16_t s = loadPixels(src + i);
+        uint8x16_t d = loadPixels(dst + i);
+        uint8x16_t sa = vqtbl1q_u8(s, alphaIndex());
+        uint8x16_t da = vqtbl1q_u8(d, alphaIndex());
+        if (OP == RASTER_PICT_OVER && MASK == NEON_MASK_NONE)
+        {
+            // Opaque source: the result is the source. Transparent source (colour bits
+            // included): the result is the destination.
+            if (vminvq_u8(sa) == 255)
+            {
+                storePixels(dst + i, s);
+                continue;
+            }
+            if (vmaxvq_u8(s) == 0)
+                continue;
+        }
+        uint8x16_t sp = s;
+        uint8x16_t sm = sa;
+        if (MASK != NEON_MASK_NONE)
+        {
+            uint8x16_t m = loadPixels(mask + i);
+            if (MASK == NEON_MASK_ALPHA)
+                m = vqtbl1q_u8(m, alphaIndex());
+            sp = mulUn8(s, m);
+            sm = mulUn8(sa, m);
+        }
+        storePixels(dst + i, combineVec<OP>(sp, sm, d, da));
+    }
+    if (i < n)
+    {
+        rasterKernelsScalar().composeRow(static_cast<RasterPictOp>(OP), dst + i, src + i,
+                                         (MASK == NEON_MASK_NONE) ? NULL : mask + i,
+                                         MASK == NEON_MASK_COMPONENT, n - i);
+    }
+}
+
+// The operators of one mask kind. Operators the vector code does not cover (SATURATE and
+// the blend modes) run on the scalar kernel for the whole row.
+template <int MASK>
+void composeRowForMask(RasterPictOp op, uint32* dst, const uint32* src, const uint32* mask, uint32 n)
+{
+    switch (op)
+    {
+    case RASTER_PICT_CLEAR:         composeRowT<RASTER_PICT_CLEAR, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_SRC:           composeRowT<RASTER_PICT_SRC, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_DST:           composeRowT<RASTER_PICT_DST, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_OVER:          composeRowT<RASTER_PICT_OVER, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_OVER_REVERSE:  composeRowT<RASTER_PICT_OVER_REVERSE, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_IN:            composeRowT<RASTER_PICT_IN, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_IN_REVERSE:    composeRowT<RASTER_PICT_IN_REVERSE, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_OUT:           composeRowT<RASTER_PICT_OUT, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_OUT_REVERSE:   composeRowT<RASTER_PICT_OUT_REVERSE, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_ATOP:          composeRowT<RASTER_PICT_ATOP, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_ATOP_REVERSE:  composeRowT<RASTER_PICT_ATOP_REVERSE, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_XOR:           composeRowT<RASTER_PICT_XOR, MASK>(dst, src, mask, n); return;
+    case RASTER_PICT_ADD:           composeRowT<RASTER_PICT_ADD, MASK>(dst, src, mask, n); return;
+    default:
+        break;
+    }
+    rasterKernelsScalar().composeRow(op, dst, src, (MASK == NEON_MASK_NONE) ? NULL : mask,
+                                     MASK == NEON_MASK_COMPONENT, n);
+}
+
+void cRasterKernelsNeon::composeRow(RasterPictOp op, uint32* dst, const uint32* src,
+                                    const uint32* mask, bool maskPerChannel, uint32 n) const
+{
+    if (mask == NULL)
+        composeRowForMask<NEON_MASK_NONE>(op, dst, src, NULL, n);
+    else if (maskPerChannel)
+        composeRowForMask<NEON_MASK_COMPONENT>(op, dst, src, mask, n);
+    else
+        composeRowForMask<NEON_MASK_ALPHA>(op, dst, src, mask, n);
+}
+
+void cRasterKernelsNeon::overRow(uint32* dst, const uint32* src, uint32 n) const
+{
+    composeRowT<RASTER_PICT_OVER, NEON_MASK_NONE>(dst, src, NULL, n);
+}
+
+void cRasterKernelsNeon::overSolidRow(uint32* dst, uint32 solid, uint32 n) const
+{
+    // A solid source is the same colour in every pixel: the vector of one pixel repeated.
+    uint8x16_t s = vreinterpretq_u8_u32(vdupq_n_u32(solid));
+    uint8x16_t sa = vqtbl1q_u8(s, alphaIndex());
+    uint32 i = 0;
+    if (vminvq_u8(sa) == 255)
+    {
+        for (; i + 4 <= n; i += 4)
+            storePixels(dst + i, s);
+    }
+    else if (vmaxvq_u8(s) == 0)
+    {
+        // Transparent and without colour bits: the destination is unchanged.
+        return;
+    }
+    else
+    {
+        uint8x16_t sn = vmvnq_u8(sa);
+        for (; i + 4 <= n; i += 4)
+        {
+            uint8x16_t d = loadPixels(dst + i);
+            storePixels(dst + i, vqaddq_u8(s, mulUn8(d, sn)));
+        }
+    }
+    if (i < n)
+        cRasterKernelsScalar::overSolidRow(dst + i, solid, n - i);
+}
+
+void cRasterKernelsNeon::overMaskSolidRow(uint32* dst, uint32 solid, const uint8* mask,
+                                          uint32 n) const
+{
+    uint8x16_t s = vreinterpretq_u8_u32(vdupq_n_u32(solid));
+    uint8x16_t sa = vqtbl1q_u8(s, alphaIndex());
+    uint32 i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        uint32 packed = (uint32)mask[i] | ((uint32)mask[i + 1] << 8) |
+                        ((uint32)mask[i + 2] << 16) | ((uint32)mask[i + 3] << 24);
+        if (packed == 0)
+            continue;
+        uint8x16_t m = vqtbl1q_u8(vreinterpretq_u8_u32(vdupq_n_u32(packed)), byteToPixelIndex());
+        uint8x16_t d = loadPixels(dst + i);
+        uint8x16_t sp = mulUn8(s, m);
+        uint8x16_t sm = mulUn8(sa, m);
+        storePixels(dst + i, combineVec<RASTER_PICT_OVER>(sp, sm, d, d));
+    }
+    if (i < n)
+        cRasterKernelsScalar::overMaskSolidRow(dst + i, solid, mask + i, n - i);
+}
+
+void cRasterKernelsNeon::fillRow32(uint32* dst, uint32 value, uint32 n) const
+{
+    uint32x4_t v = vdupq_n_u32(value);
+    uint32 i = 0;
+    for (; i + 4 <= n; i += 4)
+        vst1q_u32(dst + i, v);
+    if (i < n)
+        cRasterKernelsScalar::fillRow32(dst + i, value, n - i);
+}
+
+void cRasterKernelsNeon::copyRow32(uint32* dst, const uint32* src, uint32 n) const
+{
+    if (dst == src)
+        return;
+    if (dst < src)
+    {
+        // Forward: each chunk is loaded before its store, and a store only reaches
+        // source words that were already loaded.
+        uint32 i = 0;
+        for (; i + 4 <= n; i += 4)
+            vst1q_u32(dst + i, vld1q_u32(src + i));
+        if (i < n)
+            cRasterKernelsScalar::copyRow32(dst + i, src + i, n - i);
+    }
+    else
+    {
+        // Backward: the chunks at the end first, then the scalar copy of the head.
+        uint32 k = n;
+        while (k >= 4)
+        {
+            k -= 4;
+            vst1q_u32(dst + k, vld1q_u32(src + k));
+        }
+        if (k > 0)
+            cRasterKernelsScalar::copyRow32(dst, src, k);
+    }
+}
+
+} // namespace
+
+const cRasterKernels& rasterKernelsNeon()
+{
+    static cRasterKernelsNeon kernels;
+    return kernels;
+}
+
+#endif // VISION_HAVE_NEON_KERNELS && !VISION_NO_SIMD && arm64

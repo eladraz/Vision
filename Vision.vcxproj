@@ -177,6 +177,10 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsAvx2.cpp">
       <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsNeon.cpp">
+      <ExcludeFromBuild Condition="'$(Platform)'!='ARM64'">true</ExcludeFromBuild>
+      <PreprocessorDefinitions Condition="'$(Platform)'=='ARM64'">VISION_HAVE_NEON_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterGlyph.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterTrapezoid.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPalette.cpp" />
