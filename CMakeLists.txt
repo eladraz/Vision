@@ -45,16 +45,34 @@ else()
 	endif()
 endif()
 
-# Rendering must give the same bits on every platform, so floating point results
-# may not depend on the compiler fusing a*b+c (arm64) or keeping x87 precision
-# (32 bit x86).
+# VISION_FAST_MATH defines VISION_FAST_MATH=1 for the library. The tests project has its own
+# option of the same name: both must be set to the same value (the tests refuse to run otherwise,
+# see test_rasterFastMath.cpp). The approximations and their bounds are in
+# Include/Vision/raster/internal/rasterFastMath.h.
+option(VISION_FAST_MATH "Approximate blend and gradient arithmetic (default ON; OFF: exact, bit-identical output)" ON)
+if(VISION_FAST_MATH)
+	add_definitions(-DVISION_FAST_MATH=1)
+endif()
+
+# The exact build renders the same bits on every platform, so floating point results may not
+# depend on the compiler fusing a*b+c (arm64) or keeping x87 precision (32 bit x86). The
+# approximate build (VISION_FAST_MATH) lets the compiler contract a*b+c: its output is bounded,
+# not bit identical. FMA instructions only reach x86 code through the run-time dispatch, since
+# only the AVX2 kernels are compiled with -mavx2 and none with -mfma.
+# MSVC keeps /fp:precise in both modes: /fp:fast also reorders sums, which the exact early
+# exits of the gradient code rely on. The approximate build adds contraction only.
 if(MSVC)
 	add_compile_options(/fp:precise)
+	if(VISION_FAST_MATH AND NOT MSVC_VERSION LESS 1930)
+		add_compile_options(/fp:contract)
+	endif()
+elseif(VISION_FAST_MATH)
+	add_compile_options(-ffp-contract=fast)
 else()
 	add_compile_options(-ffp-contract=off)
-	if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
-		add_compile_options(-msse2 -mfpmath=sse)
-	endif()
+endif()
+if(NOT MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
+	add_compile_options(-msse2 -mfpmath=sse)
 endif()
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VISION_WARN_FLAGS} ${VISION_DEBUG_FLAGS}")

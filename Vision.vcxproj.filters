@@ -243,6 +243,9 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterKernels.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterFastMath.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterGradient.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>

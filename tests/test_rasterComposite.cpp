@@ -330,19 +330,32 @@ uint32 randomArgb(uint32& seed)
 
 struct cCounts
 {
-    cCounts() : pixels(0), calls(0), mismatches(0) {}
+    cCounts() : pixels(0), calls(0), mismatches(0), maxDiff(0) {}
     uint32 pixels;
     uint32 calls;
     uint32 mismatches;
+    uint32 maxDiff;   // largest difference of a byte from the reference, in levels
 };
 
-// Compare two images byte by byte, counting the differences.
+// The tolerance of the comparisons with this exact reference: 0 when exact, the composite
+// bound of VISION_FAST_MATH otherwise (see RASTER_FAST_COMPOSITE_MAX_ERROR).
+const uint32 COMPARE_TOL = fastTolerance(RASTER_FAST_COMPOSITE_MAX_ERROR);
+
+// Compare two images byte by byte (the formats used here have 8 bit channels), counting
+// the bytes that differ by more than COMPARE_TOL levels.
 void compareImages(const cTestImage& got, const cTestImage& want, cCounts& counts)
 {
     TESTS_ASSERT(got.byteCount() == want.byteCount());
     for (uint32 i = 0; i < got.byteCount(); i++)
-        if (got.bytes()[i] != want.bytes()[i])
+    {
+        int32 d = (int32)got.bytes()[i] - (int32)want.bytes()[i];
+        if (d < 0)
+            d = -d;
+        if ((uint32)d > counts.maxDiff)
+            counts.maxDiff = (uint32)d;
+        if ((uint32)d > COMPARE_TOL)
             counts.mismatches++;
+    }
 }
 
 // Runs one grid call: a row of nd x nm destination pixels. Pixel k = i * nm + j has
@@ -410,6 +423,9 @@ void gridCall(uint32 op, RasterCompFormat dstFmt, const uint32* dstVals, uint32 
 ////////////////////////////////////////////////////////////////////////////
 // Anchors: values computed by hand
 
+// Per channel tolerance of the hand computed anchors (exact unless VISION_FAST_MATH).
+const uint32 ANCHOR_TOL = fastTolerance(RASTER_FAST_COMPOSITE_MAX_ERROR);
+
 uint32 pixelOf(RasterPictOp op, uint32 s, uint32 d)
 {
     return rasterCompositePixel(op, s, false, 0, false, d);
@@ -434,30 +450,30 @@ void test_anchors()
 
     // Over: white at alpha 0x80 (premultiplied 0x80808080) on opaque black. Factor
     // 255 - 0x80 = 127 for the black: alpha = 0x80 + MUL(0xFF, 127) = 0x80 + 0x7F.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_OVER, 0x80808080, 0xFF000000) == 0xFF808080);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_OVER, 0x80808080, 0xFF000000), 0xFF808080, ANCHOR_TOL);
 
     // Atop: source 0x80808080 over opaque red 0xFFFF0000. Colours: source channels
     // (Fa = Da = 255) plus red*127 -> red 0x80 + 0x7F = 0xFF, blue and green 0x80.
     // Alpha: 0x80 + 0x7F = 0xFF.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_ATOP, 0x80808080, 0xFFFF0000) == 0xFFFF8080);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_ATOP, 0x80808080, 0xFFFF0000), 0xFFFF8080, ANCHOR_TOL);
 
     // Xor of two alpha 0x80 pixels (A8 alpha): MUL(0x80, 127) = 0x40 twice -> 0x80.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_XOR, 0x80000000, 0x80000000) == 0x80000000);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_XOR, 0x80000000, 0x80000000), 0x80000000, ANCHOR_TOL);
 
     // Saturate: opaque white over alpha 0x80 black. Free alpha 127 < 255, factor
     // DIV_UN8(127, 255) = 127, the source becomes 127; alpha = 127 + 0x80 = 0xFF.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_SATURATE, 0xFFFFFFFF, 0x80000000) == 0xFF7F7F7F);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_SATURATE, 0xFFFFFFFF, 0x80000000), 0xFF7F7F7F, ANCHOR_TOL);
 
     // Blend modes (premultiplied W3C form). Difference of white on white is black; of white on black, white.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFFFFFFFF) == 0xFF000000);
-    TESTS_ASSERT(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFF000000) == 0xFFFFFFFF);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFFFFFFFF), 0xFF000000, ANCHOR_TOL);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFF000000), 0xFFFFFFFF, ANCHOR_TOL);
     // Multiply of opaque 0.5 on opaque white is 0.5. Screen of opaque 0.5 on black is 0.5.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_MULTIPLY, 0xFF808080, 0xFFFFFFFF) == 0xFF808080);
-    TESTS_ASSERT(pixelOf(RASTER_PICT_SCREEN, 0xFF808080, 0xFF000000) == 0xFF808080);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_MULTIPLY, 0xFF808080, 0xFFFFFFFF), 0xFF808080, ANCHOR_TOL);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_SCREEN, 0xFF808080, 0xFF000000), 0xFF808080, ANCHOR_TOL);
     // With a transparent destination the blend term vanishes: the source colour stays, the alpha is Over's.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_MULTIPLY, 0x80402010, 0x00000000) == 0x80402010);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_MULTIPLY, 0x80402010, 0x00000000), 0x80402010, ANCHOR_TOL);
     // Non-separable: a source that has the destination's luminosity gives the destination back.
-    TESTS_ASSERT(pixelOf(RASTER_PICT_HSL_LUMINOSITY, 0xFF336699, 0xFF336699) == 0xFF336699);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_HSL_LUMINOSITY, 0xFF336699, 0xFF336699), 0xFF336699, ANCHOR_TOL);
     // The operator range: the Porter-Duff set and the blend modes are computed, the gaps are not.
     TESTS_ASSERT(rasterPictOpSupported(RASTER_PICT_SATURATE));
     TESTS_ASSERT(!rasterPictOpSupported(RASTER_PICT_OP_COUNT));
@@ -750,7 +766,11 @@ void test_surface(cCounts& counts)
                 pixelFormat got = 0;
                 TESTS_ASSERT(surface.peekPixel(x, y, got));
                 counts.pixels++;
-                if (got != want.load(x, y))
+                uint32 wantPixel = want.load(x, y);
+                uint32 diff = nearPixelDiff(got, wantPixel);
+                if (diff > counts.maxDiff)
+                    counts.maxDiff = diff;
+                if (!nearPixel(got, wantPixel, COMPARE_TOL))
                     counts.mismatches++;
             }
         counts.calls++;
@@ -796,7 +816,8 @@ public:
         test_clip(counts);
         test_surface(counts);
         cout << "rasterComposite: " << counts.calls << " calls, " << counts.pixels
-             << " pixels compared, " << counts.mismatches << " mismatches" << endl;
+             << " pixels compared, " << counts.mismatches << " mismatches, max difference "
+             << counts.maxDiff << " level(s)" << endl;
         TESTS_ASSERT(counts.mismatches == 0);
         test_timing();
     }

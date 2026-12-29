@@ -290,11 +290,24 @@ struct RasterGradientStop
  * The reference integer macros (see the header comment). They are public so that
  * code that converts colours can use the same rounding.
  */
-inline uint32 rasterMulUn8(uint32 a, uint32 b)
+inline uint32 rasterMulUn8Exact(uint32 a, uint32 b)
 {
     uint32 t = a * b + 0x80;
     return (((t >> 8) + t) >> 8) & 0xFF;
 }
+
+#if VISION_FAST_MATH
+// VISION_FAST_MATH: a single shift. The error bound and identities are in rasterFastMath.h.
+inline uint32 rasterMulUn8(uint32 a, uint32 b)
+{
+    return ((a * b) + 0xFF) >> 8;
+}
+#else
+inline uint32 rasterMulUn8(uint32 a, uint32 b)
+{
+    return rasterMulUn8Exact(a, b);
+}
+#endif
 
 inline uint32 rasterDivUn8(uint32 a, uint32 b)
 {

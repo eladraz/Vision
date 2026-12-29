@@ -62,8 +62,13 @@ namespace {
 // rasterMulUn8() on 16 bit lanes, operands in 0..255.
 inline uint16x8_t mulUn8(uint16x8_t a, uint16x8_t b)
 {
+#if VISION_FAST_MATH
+    // The VISION_FAST_MATH formula of rasterMulUn8(): (a * b + 255) >> 8.
+    return vshrq_n_u16(vaddq_u16(vmulq_u16(a, b), vdupq_n_u16(0xFF)), 8);
+#else
     uint16x8_t t = vaddq_u16(vmulq_u16(a, b), vdupq_n_u16(0x80));
     return vshrq_n_u16(vaddq_u16(vshrq_n_u16(t, 8), t), 8);
+#endif
 }
 
 // rasterAddUn8() on 16 bit lanes: the sum is at most 510, so the saturation is a minimum.

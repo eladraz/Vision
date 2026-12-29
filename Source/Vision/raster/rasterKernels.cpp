@@ -49,9 +49,20 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterKernels.h"
+#include "Vision/raster/internal/rasterFastMath.h"
 #include "xStl/os/os.h"
 #include "xStl/os/processorFeatures.h"
 #include "xStl/data/sarray.h"
+
+// The build setting of the blend approximations (see rasterFastMath.h).
+bool rasterFastMathEnabled()
+{
+#if VISION_FAST_MATH
+    return true;
+#else
+    return false;
+#endif
+}
 
 namespace {
 

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000-2007, Elad Raz. All rights reserved.
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
  * modification, are permitted provided that the following conditions
@@ -49,6 +49,7 @@
 #include "xStl/stream/fileStream.h"
 #include "Vision/image/imageSpec.h"
 #include "Vision/image/image.h"
+#include "Vision/raster/internal/rasterFastMath.h"
 
 /*
  * Build a color with the given channels. The alpha channel is zero.
@@ -99,6 +100,44 @@ static inline uint32 checksumPicture(const cImage& image)
         }
     }
     return hash;
+}
+
+/*
+ * Largest per channel difference of two 0xAARRGGBB pixels, in levels.
+ */
+static inline uint32 nearPixelDiff(uint32 a, uint32 b)
+{
+    uint32 maxDiff = 0;
+    for (uint32 c = 0; c < 4; c++)
+    {
+        int32 da = (int32)((a >> (8 * c)) & 0xFF);
+        int32 db = (int32)((b >> (8 * c)) & 0xFF);
+        int32 d = (da > db) ? (da - db) : (db - da);
+        if ((uint32)d > maxDiff)
+            maxDiff = (uint32)d;
+    }
+    return maxDiff;
+}
+
+/*
+ * Per channel comparison of two 0xAARRGGBB pixels: true when no channel differs by more
+ * than tol levels. Used where the VISION_FAST_MATH approximations change a result.
+ */
+static inline bool nearPixel(uint32 a, uint32 b, uint32 tol)
+{
+    return nearPixelDiff(a, b) <= tol;
+}
+
+// TESTS_ASSERT_NEAR_PIXEL(a, b, tol): nearPixel() as a test assertion (tests.h must be included).
+#define TESTS_ASSERT_NEAR_PIXEL(a, b, tol) TESTS_ASSERT(nearPixel((a), (b), (tol)))
+
+/*
+ * The tolerance (in levels) of a comparison against an exact oracle: fastTol when the library
+ * was built with VISION_FAST_MATH, 0 (exact) otherwise. The default build runs exact tests.
+ */
+static inline uint32 fastTolerance(uint32 fastTol)
+{
+    return rasterFastMathEnabled() ? fastTol : 0;
 }
 
 /*

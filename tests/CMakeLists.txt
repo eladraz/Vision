@@ -63,6 +63,29 @@ option(VISION_SIMD "Test the SIMD row kernels (OFF must match the library option
 if(NOT VISION_SIMD)
     add_definitions(-DVISION_NO_SIMD)
 endif()
+# VISION_FAST_MATH must equal the library's option: the library reports its setting through
+# rasterFastMathEnabled(), and test_rasterFastMath.cpp fails when the two builds disagree.
+option(VISION_FAST_MATH "Test the approximate arithmetic (default ON; must match the library option)" ON)
+if(VISION_FAST_MATH)
+    add_definitions(-DVISION_FAST_MATH=1)
+endif()
+# The tests compile the inline code of the library headers (rasterCompositePixel and the
+# other pixel helpers), so they use the library's floating point model (see CMakeLists.txt).
+# MSVC keeps /fp:precise in both modes: /fp:fast also reorders sums, which the exact early
+# exits of the gradient code rely on. The approximate build adds contraction only.
+if(MSVC)
+    add_compile_options(/fp:precise)
+    if(VISION_FAST_MATH AND NOT MSVC_VERSION LESS 1930)
+        add_compile_options(/fp:contract)
+    endif()
+elseif(VISION_FAST_MATH)
+    add_compile_options(-ffp-contract=fast)
+else()
+    add_compile_options(-ffp-contract=off)
+    if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
+        add_compile_options(-msse2 -mfpmath=sse)
+    endif()
+endif()
 if(UNIX)
     add_definitions(-DLINUX)
 endif()
@@ -117,6 +140,7 @@ add_executable(vision_tests
     test_rasterComposite.cpp
     test_rasterPinned.cpp
     test_rasterKernels.cpp
+    test_rasterFastMath.cpp
     test_rasterGradient.cpp
     test_rasterGlyph.cpp
     test_rasterTransform.cpp

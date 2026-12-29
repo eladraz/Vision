@@ -1,0 +1,76 @@
+/*
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright notice,
+ * this list of conditions and the following disclaimer in the documentation
+ * and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its contributors
+ * may be used to endorse or promote products derived from this software
+ * without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE
+ */
+
+
+#ifndef __TBA_STL_VISION_RASTER_INTERNAL_RASTERFASTMATH_H
+#define __TBA_STL_VISION_RASTER_INTERNAL_RASTERFASTMATH_H
+
+/*
+ * rasterFastMath.h
+ *
+ * The approximations of the VISION_FAST_MATH build option (CMake option of the same
+ * name, which defines the macro VISION_FAST_MATH=1 for the library and for the tests).
+ * With the option OFF the library is exact and none of these approximations exist.
+ * With it ON, the following are used, each with the bound stated here:
+ *
+ *   Blending: rasterMulUn8(a, b) = (a * b + 255) >> 8 instead of the rounded
+ *   (t + (t >> 8)) >> 8. Maximum error against the exact product: RASTER_FAST_MUL_MAX_ERROR
+ *   level (checked over all 65536 pairs by test_rasterFastMath). The identities
+ *   mul(x, 255) == x, mul(x, 0) == 0 and mul(255, 255) == 255 hold exactly, so the
+ *   opaque and transparent shortcuts stay valid. Every kernel level uses the same
+ *   formula, so the levels still agree bit for bit with each other.
+ *
+ * Rasterizer and gradient constants follow in the sections below.
+ *
+ * Author: Elad Raz <e@eladraz.com>
+ */
+
+#include "xStl/types.h"
+
+// Largest |fast - exact| of rasterMulUn8() over all operands in 0..255, in levels.
+const uint32 RASTER_FAST_MUL_MAX_ERROR = 1;
+
+// Largest per channel |fast - exact| of a Porter-Duff composite (rasterComposite, any operator
+// and mask), in levels. Analytic: a fast product adds at most one level, and error passes
+// through its operand with a factor of at most 1. The masked terms are mul(s, m) and
+// mul(a, m) (1 each), then mul(sp, da) or mul(dc, 255 - sa) (at most 2 each), and two
+// terms added give at most 4. The composite tests measure at most 3 on about a million
+// pixels (test_rasterComposite prints the maximum).
+const uint32 RASTER_FAST_COMPOSITE_MAX_ERROR = 4;
+
+/*
+ * True when the library was compiled with VISION_FAST_MATH=1. The value comes from the
+ * library object (rasterKernels.cpp), so a test binary compiled with a different
+ * setting can detect the mismatch at run time.
+ */
+bool rasterFastMathEnabled();
+
+#endif // __TBA_STL_VISION_RASTER_INTERNAL_RASTERFASTMATH_H

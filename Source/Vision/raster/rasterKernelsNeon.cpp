@@ -157,11 +157,18 @@ inline void storePixels(uint32* p, uint8x16_t v)
 // rasterMulUn8 on sixteen lanes.
 inline uint8x16_t mulUn8(uint8x16_t a, uint8x16_t b)
 {
+#if VISION_FAST_MATH
+    // The VISION_FAST_MATH formula of rasterMulUn8(): (a * b + 255) >> 8.
+    const uint16x8_t round = vdupq_n_u16(0xFF);
+    uint16x8_t lo = vshrq_n_u16(vaddq_u16(vmull_u8(vget_low_u8(a), vget_low_u8(b)), round), 8);
+    uint16x8_t hi = vshrq_n_u16(vaddq_u16(vmull_u8(vget_high_u8(a), vget_high_u8(b)), round), 8);
+#else
     const uint16x8_t round = vdupq_n_u16(0x80);
     uint16x8_t lo = vaddq_u16(vmull_u8(vget_low_u8(a), vget_low_u8(b)), round);
     uint16x8_t hi = vaddq_u16(vmull_u8(vget_high_u8(a), vget_high_u8(b)), round);
     lo = vshrq_n_u16(vaddq_u16(lo, vshrq_n_u16(lo, 8)), 8);
     hi = vshrq_n_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), 8);
+#endif
     return vcombine_u8(vmovn_u16(lo), vmovn_u16(hi));
 }
 

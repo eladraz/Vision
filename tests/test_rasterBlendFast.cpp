@@ -740,6 +740,27 @@ void makePieces(const cRasterRect& area, const cArray<cRasterRect>& clip, bool h
 
 // Checks one case: the production rasterComposite() against the oracle. src may alias the
 // destination (selfSource: the same buffer, at the same or another position).
+// The tolerance of a random case against the oracle. An exact build matches byte for byte. A
+// fast build may contract the same formulas differently here and in the library, so a
+// channel may then differ by one level (the destination formats of the cases that reach a
+// rounding have one byte per channel).
+const uint32 CASE_TOL = fastTolerance(1);
+
+// Whether every byte of two buffers of the same shape is within tol levels.
+bool sameWithin(const cBuffer& a, const cBuffer& b, uint32 tol)
+{
+    if (a.size() != b.size())
+        return false;
+    for (uint32 i = 0; i < a.size(); i++)
+    {
+        const uint32 x = a.bits()[i];
+        const uint32 y = b.bits()[i];
+        if (((x > y) ? (x - y) : (y - x)) > tol)
+            return false;
+    }
+    return true;
+}
+
 bool runCase(RasterPictOp op, cBuffer& dst, cRnd& rnd, bool hasClip, uint32 srcKind, uint32 maskKind,
              bool selfSource, bool sameOrigin, uint32& mismatchesOut)
 {
@@ -841,7 +862,7 @@ bool runCase(RasterPictOp op, cBuffer& dst, cRnd& rnd, bool hasClip, uint32 srcK
         srcImage = dst.image(RASTER_COMP_REPEAT_NONE);
     rasterComposite(op, srcImage, srcX, srcY, hasMask ? &maskCase.image : NULL, maskX, maskY, d, dstX,
                     dstY, w, h);
-    if (!dst.same(ref))
+    if (!sameWithin(dst, ref, CASE_TOL))
     {
         mismatchesOut++;
         return false;
@@ -1019,24 +1040,30 @@ public:
                 big.make(RASTER_COMP_A8R8G8B8, 512, 384, rnd);
                 cBuffer bigSrc;
                 bigSrc.make(RASTER_COMP_A8R8G8B8, 512, 384, rnd);
-                cBuffer ref;
-                ref.copyFrom(big);
                 cBuffer before;
                 before.copyFrom(big);
+                cRasterCompImage s = bigSrc.image(RASTER_COMP_REPEAT_NONE);
+                cRasterCompImage d = big.image(RASTER_COMP_REPEAT_NONE);
+#if !VISION_FAST_MATH
+                // The oracle comparison is exact-build only: a fast build may contract the same
+                // formulas differently in the test and in the library (and approximates the product).
+                cBuffer ref;
+                ref.copyFrom(big);
                 oImage srcView = { bigSrc.bits(), 512, 384, bigSrc.stride(), RASTER_COMP_A8R8G8B8, RASTER_COMP_REPEAT_NONE, false, 0 };
                 oImage refDst = { ref.bits(), 512, 384, ref.stride(), RASTER_COMP_A8R8G8B8, RASTER_COMP_REPEAT_NONE, false, 0 };
                 cArray<cRasterRect> pieces;
                 pieces.append(cRasterRect(0, 0, 512, 384));
                 oracleComposite(op, srcView, 0, 0, NULL, 0, 0, refDst, 0, 0, pieces, false);
-                cRasterCompImage s = bigSrc.image(RASTER_COMP_REPEAT_NONE);
-                cRasterCompImage d = big.image(RASTER_COMP_REPEAT_NONE);
+#endif
                 rasterComposite(op, s, 0, 0, NULL, 0, 0, d, 0, 0, 512, 384);
                 cases++;
+#if !VISION_FAST_MATH
                 if (!big.same(ref))
                 {
                     mismatches++;
                     cout << "rasterBlendFast: large image mismatch, op " << (uint32)op << " level " << l << endl;
                 }
+#endif
                 // The same image pixel by pixel through the public rasterCompositePixel().
                 cBuffer perPixel;
                 perPixel.copyFrom(before);

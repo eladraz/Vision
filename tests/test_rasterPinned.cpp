@@ -52,6 +52,10 @@
 #include "Vision/raster/rasterComposite.h"
 #include "tests.h"
 
+// The checksums are exact-build values: the VISION_FAST_MATH build (the default) is bounded,
+// not bit identical, so the test only runs in the exact build.
+#if !VISION_FAST_MATH
+
 namespace {
 
 const uint32 FNV_BASIS = 0x811C9DC5u;
@@ -219,5 +223,19 @@ public:
     }
     virtual cString getName() { return __FILE__; }
 };
+
+#else // VISION_FAST_MATH
+
+class cTestRasterPinned : public cTestObject
+{
+public:
+    virtual void test()
+    {
+        cout << "SKIP: exact checksums (VISION_FAST_MATH) ";
+    }
+    virtual cString getName() { return __FILE__; }
+};
+
+#endif // VISION_FAST_MATH
 
 cTestRasterPinned g_globalTestRasterPinned;

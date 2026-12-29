@@ -682,7 +682,9 @@ cRun runScene(const cScene& s, cCounts& counts)
         {
             uint32 got = refRead(run.bits.getBuffer(), (int32)dstRow, s.dstFmt, x, y);
             counts.pixels++;
-            if (got != model[y * s.dstW + x])
+            // A1 destinations keep the exact comparison: one level can flip a threshold bit.
+            uint32 tol = (s.dstFmt == RASTER_COMP_A1) ? 0 : fastTolerance(RASTER_FAST_COMPOSITE_MAX_ERROR);
+            if (!nearPixel(got, model[y * s.dstW + x], tol))
                 counts.mismatches++;
         }
     counts.cases++;

@@ -72,11 +72,16 @@
     <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">out\objRelease\Vision\</IntDir>
     <IntDir Condition="'$(Configuration)|$(Platform)'=='Release|x64'">out\objRelease64\Vision\</IntDir>
   </PropertyGroup>
+  <!-- VISION_FAST_MATH is on by default; msbuild /p:VisionFastMath=false is the exact build. -->
+  <PropertyGroup>
+    <VisionFastMath Condition="'$(VisionFastMath)'==''">true</VisionFastMath>
+    <VisionFastMathDefine Condition="'$(VisionFastMath)'=='true'">VISION_FAST_MATH=1;</VisionFastMathDefine>
+  </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <Optimization>Disabled</Optimization>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;$(VisionFastMathDefine)VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MinimalRebuild>true</MinimalRebuild>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -94,7 +99,7 @@
     <ClCompile>
       <Optimization>Disabled</Optimization>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;$(VisionFastMathDefine)VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -113,7 +118,7 @@
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
       <OmitFramePointers>true</OmitFramePointers>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;$(VisionFastMathDefine)VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -134,7 +139,7 @@
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
       <OmitFramePointers>true</OmitFramePointers>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;$(VisionFastMathDefine)VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -224,6 +229,7 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterFill.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterComposite.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterKernels.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterFastMath.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterGradient.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterGlyph.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTrapezoid.h" />

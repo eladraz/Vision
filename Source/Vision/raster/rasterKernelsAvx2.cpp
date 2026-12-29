@@ -150,8 +150,13 @@ inline cVec alphaLanes(cVec x)
 // rasterMulUn8() on 16 bit lanes, operands in 0..255.
 inline cVec mulUn8(cVec a, cVec b)
 {
+#if VISION_FAST_MATH
+    // The VISION_FAST_MATH formula of rasterMulUn8(): (a * b + 255) >> 8, at most 65280.
+    return _mm256_srli_epi16(_mm256_add_epi16(_mm256_mullo_epi16(a, b), _mm256_set1_epi16(0xFF)), 8);
+#else
     cVec t = _mm256_add_epi16(_mm256_mullo_epi16(a, b), _mm256_set1_epi16(0x80));
     return _mm256_srli_epi16(_mm256_add_epi16(_mm256_srli_epi16(t, 8), t), 8);
+#endif
 }
 
 // rasterAddUn8() on 16 bit lanes: the sum is at most 510, so the saturation is a minimum.

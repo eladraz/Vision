@@ -65,9 +65,10 @@
 #include "Vision/raster/internal/rasterKernels.h"
 #include "Vision/raster/internal/rasterGradient.h"
 
-// The blend modes and gradients must round the same way everywhere (CMakeLists.txt
-// sets the matching option for the other compilers).
-#if defined(_MSC_VER)
+// The exact build: the blend modes and gradients must round the same way everywhere
+// (CMakeLists.txt sets the matching option for the other compilers). VISION_FAST_MATH
+// builds contract freely.
+#if defined(_MSC_VER) && !VISION_FAST_MATH
 #pragma fp_contract(off)
 #endif
 
