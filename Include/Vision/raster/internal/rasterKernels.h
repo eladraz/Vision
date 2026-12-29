@@ -109,6 +109,21 @@ public:
 
     // Gather: dst[i] = src[idx[i]] for i < n. dst and src do not overlap.
     virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx, uint32 n) const = 0;
+
+    // OVER with a source row and a unified mask given as one alpha byte per pixel:
+    // dst[i] = (src[i] * mask[i]) OVER dst[i]. The mask bytes are read in place.
+    virtual void overMaskRow(uint32* dst, const uint32* src, const uint8* mask, uint32 n) const = 0;
+
+    // A8 rows as alpha-only pixels: dst[i] = a8[i] << 24, and the reverse: a8[i] = src[i] >> 24.
+    virtual void expandA8Row(uint32* dst, const uint8* a8, uint32 n) const = 0;
+    virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const = 0;
+
+    // A1 rows: pixel i is bit (bit0 + i) of the bytes at 'bits' (LSB first, bit0 in 0..7).
+    // expand gives 0xFF000000 for a set bit and 0 otherwise. pack sets the bit when the
+    // alpha of the pixel is at least 0x80 and clears it otherwise; the other bits of the
+    // bytes are not written.
+    virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const = 0;
+    virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const = 0;
 };
 
 // The portable kernels: every method, without vector instructions. The SIMD classes
@@ -131,6 +146,12 @@ public:
                           uint32 n) const override;
     virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
                              uint32 n) const override;
+    virtual void overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                             uint32 n) const override;
+    virtual void expandA8Row(uint32* dst, const uint8* a8, uint32 n) const override;
+    virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override;
+    virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override;
+    virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override;
 };
 
 // The scalar kernels (always available).
@@ -148,6 +169,13 @@ const cRasterKernels& rasterKernelsNeon();
 void rasterKernelsNeonRopRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
                                uint32 n);
 void rasterKernelsNeonGatherRow32(uint32* dst, const uint32* src, const uint32* idx, uint32 n);
+// The NEON mask and A8/A1 row kernels (rasterKernelsNeonMask.cpp): called by
+// the methods of the same names of the NEON class.
+void rasterKernelsNeonOverMaskRow(uint32* dst, const uint32* src, const uint8* mask, uint32 n);
+void rasterKernelsNeonExpandA8Row(uint32* dst, const uint8* a8, uint32 n);
+void rasterKernelsNeonPackA8Row(uint8* a8, const uint32* src, uint32 n);
+void rasterKernelsNeonExpandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n);
+void rasterKernelsNeonPackA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n);
 #endif
 
 // The table selected for this process (computed on the first call).

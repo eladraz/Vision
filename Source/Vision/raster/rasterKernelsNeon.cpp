@@ -92,6 +92,27 @@ public:
     {
         rasterKernelsNeonGatherRow32(dst, src, idx, n);
     }
+    virtual void overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                             uint32 n) const override
+    {
+        rasterKernelsNeonOverMaskRow(dst, src, mask, n);
+    }
+    virtual void expandA8Row(uint32* dst, const uint8* a8, uint32 n) const override
+    {
+        rasterKernelsNeonExpandA8Row(dst, a8, n);
+    }
+    virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override
+    {
+        rasterKernelsNeonPackA8Row(a8, src, n);
+    }
+    virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override
+    {
+        rasterKernelsNeonExpandA1Row(dst, bits, bit0, n);
+    }
+    virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override
+    {
+        rasterKernelsNeonPackA1Row(bits, bit0, src, n);
+    }
 };
 
 // The mask kinds of the composite kernels.

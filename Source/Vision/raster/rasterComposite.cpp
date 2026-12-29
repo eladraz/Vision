@@ -1354,15 +1354,14 @@ bool aligned4(const uint8* p)
     return (((uint64)p) & 3) == 0;
 }
 
-// True when a sampled source (or mask) pixel is its stored value: a buffer of any
-// repeat mode that is plain (no transform, gradient or bilinear filter) at the
-// requested coordinates inside the image. 'alpha' selects an A8 image (one byte per
-// pixel) instead of an A8R8G8B8 one (dword per pixel).
-bool plainInside(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, bool alpha)
+// True when a sampled source (or mask) pixel is its stored value: a buffer of the given
+// format that is plain (no transform, gradient or bilinear filter) at the requested
+// coordinates inside the image.
+bool plainInside(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, RasterCompFormat format)
 {
     if (img.isSolid() || (img.getBits() == NULL))
         return false;
-    if (img.getFormat() != (alpha ? RASTER_COMP_A8 : RASTER_COMP_A8R8G8B8))
+    if (img.getFormat() != format)
         return false;
     if (img.hasTransform() || (img.getGradient() != RASTER_COMP_GRADIENT_NONE) ||
         (img.getFilter() == RASTER_COMP_FILTER_BILINEAR))
@@ -1376,7 +1375,7 @@ bool plainInside(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, bool
 bool directRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint32*& out)
 {
     static const bool littleEndian = hostLittleEndian();
-    if (!littleEndian || !plainInside(img, sx, sy, n, false))
+    if (!littleEndian || !plainInside(img, sx, sy, n, RASTER_COMP_A8R8G8B8))
         return false;
     const uint8* p = img.getBits() + sy * (int64)img.getStride() + 4 * sx;
     if (!aligned4(p))
@@ -1388,17 +1387,29 @@ bool directRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const 
 // The alpha bytes of an A8 buffer image in place, when it is plain and inside.
 bool directAlphaRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint8*& out)
 {
-    if (!plainInside(img, sx, sy, n, true))
+    if (!plainInside(img, sx, sy, n, RASTER_COMP_A8))
         return false;
     out = img.getBits() + sy * (int64)img.getStride() + sx;
     return true;
 }
 
-// The n values sampleAt() gives at (sx + i, sy): in place when allowed and possible,
-// else sampled into tmp (which holds at least n values). A gradient is sampled with its
-// colour table (table, may be NULL).
+// The bits of an A1 buffer image in place, when it is plain and inside: out points at the
+// byte holding pixel sx, bit0 is the bit of that pixel in the byte (0..7).
+bool directA1Row(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint8*& out, uint32& bit0)
+{
+    if (!plainInside(img, sx, sy, n, RASTER_COMP_A1))
+        return false;
+    out = img.getBits() + sy * (int64)img.getStride() + (sx >> 3);
+    bit0 = (uint32)(sx & 7);
+    return true;
+}
+
+// The n values sampleAt() gives at (sx + i, sy): in place when allowed and possible (an
+// A8R8G8B8 row, or the alpha of an A8 or A1 row expanded by the kernels), else sampled into
+// tmp (which holds at least n values). A gradient is sampled with its colour table
+// (table, may be NULL).
 const uint32* sampledRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n,
-                         bool allowDirect, cArray<uint32>& tmp, const uint32* table)
+                         bool allowDirect, cArray<uint32>& tmp, const uint32* table, const cRasterKernels& kernels)
 {
     const uint32* direct = NULL;
     if (allowDirect && directRow(img, sx, sy, n, direct))
@@ -1409,6 +1420,23 @@ const uint32* sampledRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32
         return tmp.getBuffer();
     }
     uint32* out = tmp.getBuffer();
+    if (allowDirect)
+    {
+        if (directRow(img, sx, sy, n, direct))
+            return direct;
+        const uint8* bytes = NULL;
+        uint32 bit0 = 0;
+        if (directAlphaRow(img, sx, sy, n, bytes))
+        {
+            kernels.expandA8Row(out, bytes, n);
+            return out;
+        }
+        if (directA1Row(img, sx, sy, n, bytes, bit0))
+        {
+            kernels.expandA1Row(out, bytes, bit0, n);
+            return out;
+        }
+    }
     for (uint32 i = 0; i < n; i++)
         out[i] = sampleAt(img, sx + i, sy);
     return out;
@@ -1470,6 +1498,7 @@ void rasterComposite(RasterPictOp op,
 
     static const bool littleEndian = hostLittleEndian();
     const bool dstFormatDirect = littleEndian && (dst.getFormat() == RASTER_COMP_A8R8G8B8);
+    const RasterCompFormat dstFormat = dst.getFormat();
     const bool srcSolid = src.isSolid();
     const uint32 solid = src.getSolid();
 
@@ -1487,6 +1516,7 @@ void rasterComposite(RasterPictOp op,
             const int64 my = (int64)y - dstY + maskY;
 
             // The destination row: in place for A8R8G8B8, else gathered and scattered back.
+            // A8 and A1 rows are expanded and packed by the kernels.
             uint8* dstBytes = dst.getBits() + (int64)y * dst.getStride() + 4 * (int64)part.left;
             const bool dstInPlace = dstFormatDirect && aligned4(dstBytes);
             uint32* d = NULL;
@@ -1497,24 +1527,37 @@ void rasterComposite(RasterPictOp op,
             else
             {
                 d = dstBuf.getBuffer();
-                for (uint32 i = 0; i < w; i++)
-                    d[i] = readImage(dst, (uint32)part.left + i, (uint32)y);
+                if (dstFormat == RASTER_COMP_A8)
+                {
+                    kernels.expandA8Row(d, dst.getBits() + (int64)y * dst.getStride() + part.left, w);
+                }
+                else if (dstFormat == RASTER_COMP_A1)
+                {
+                    kernels.expandA1Row(d, dst.getBits() + (int64)y * dst.getStride() + (part.left >> 3),
+                                        (uint32)(part.left & 7), w);
+                }
+                else
+                {
+                    for (uint32 i = 0; i < w; i++)
+                        d[i] = readImage(dst, (uint32)part.left + i, (uint32)y);
+                }
             }
 
-            // The mask: alpha bytes of an A8 image for a solid OVER, else a uint32 row.
+            // The mask: the alpha bytes of an A8 image in place for a unified OVER, else a
+            // uint32 row (expanded from A8 or A1 by the kernels).
             const uint32* mrow = NULL;
             const uint8* mbytes = NULL;
             bool haveMaskBytes = false;
             if (hasMask)
             {
-                if (srcSolid && (op == RASTER_PICT_OVER) && !perChannel && (maskKind == OVERLAP_NONE) &&
+                if ((op == RASTER_PICT_OVER) && !perChannel && (maskKind == OVERLAP_NONE) &&
                     directAlphaRow(*mask, mx, my, w, mbytes))
                 {
                     haveMaskBytes = true;
                 }
                 else
                 {
-                    mrow = sampledRow(*mask, mx, my, w, maskKind == OVERLAP_NONE, maskBuf, maskColours);
+                    mrow = sampledRow(*mask, mx, my, w, maskKind == OVERLAP_NONE, maskBuf, maskColours, kernels);
                 }
             }
 
@@ -1547,19 +1590,33 @@ void rasterComposite(RasterPictOp op,
             }
             else
             {
-                const uint32* srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf, srcColours);
+                const uint32* srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf, srcColours, kernels);
                 if (!hasMask && (op == RASTER_PICT_OVER))
                     kernels.overRow(d, srow, w);
                 else if (!hasMask && (op == RASTER_PICT_SRC))
                     kernels.copyRow32(d, srow, w);
+                else if (haveMaskBytes)
+                    kernels.overMaskRow(d, srow, mbytes, w);
                 else
                     kernels.composeRow(op, d, srow, mrow, perChannel, w);
             }
 
             if (!dstInPlace)
             {
-                for (uint32 i = 0; i < w; i++)
-                    writePixel(dst, (uint32)part.left + i, (uint32)y, d[i]);
+                if (dstFormat == RASTER_COMP_A8)
+                {
+                    kernels.packA8Row(dst.getBits() + (int64)y * dst.getStride() + part.left, d, w);
+                }
+                else if (dstFormat == RASTER_COMP_A1)
+                {
+                    kernels.packA1Row(dst.getBits() + (int64)y * dst.getStride() + (part.left >> 3),
+                                      (uint32)(part.left & 7), d, w);
+                }
+                else
+                {
+                    for (uint32 i = 0; i < w; i++)
+                        writePixel(dst, (uint32)part.left + i, (uint32)y, d[i]);
+                }
             }
         }
     }

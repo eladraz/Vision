@@ -903,6 +903,191 @@ void testGatherRows(const cRasterKernels& t, uint32 seed, cCounts& counts)
     }
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Mask and A8/A1 rows. Each check builds a whole store (the row at a misaligned start,
+// guards everywhere else), runs the kernel on it and compares the full store with the
+// expected store, so the guard bytes and bits outside the row are checked too.
+
+const uint8 GUARD_BYTE = 0xA5;
+
+// Alpha values that sit on the rounding and threshold edges, or any byte.
+uint32 wildAlpha(cRandom& rnd)
+{
+    static const uint32 ALPHAS[] = { 0, 1, 0x7F, 0x80, 0x81, 0xFE, 0xFF };
+    if (rnd.below(2) == 0)
+        return ALPHAS[rnd.below(sizeof(ALPHAS) / sizeof(ALPHAS[0]))];
+    return rnd.byte();
+}
+
+// A pixel whose colour may exceed its alpha (non-premultiplied), as the kernels must still agree.
+uint32 wildPixel(cRandom& rnd)
+{
+    return (wildAlpha(rnd) << 24) | (rnd.byte() << 16) | (rnd.byte() << 8) | rnd.byte();
+}
+
+uint32 countDiffWords(const cArray<uint32>& a, const cArray<uint32>& b)
+{
+    uint32 diff = 0;
+    for (uint32 i = 0; i < a.getSize(); i++)
+        if (a[i] != b[i])
+            diff++;
+    return diff;
+}
+
+uint32 countDiffBytes(const cArray<uint8>& a, const cArray<uint8>& b)
+{
+    uint32 diff = 0;
+    for (uint32 i = 0; i < a.getSize(); i++)
+        if (a[i] != b[i])
+            diff++;
+    return diff;
+}
+
+void copyWords(cArray<uint32>& dst, const cArray<uint32>& src)
+{
+    dst.changeSize(src.getSize());
+    for (uint32 i = 0; i < src.getSize(); i++)
+        dst[i] = src[i];
+}
+
+void copyBytes(cArray<uint8>& dst, const cArray<uint8>& src)
+{
+    dst.changeSize(src.getSize());
+    for (uint32 i = 0; i < src.getSize(); i++)
+        dst[i] = src[i];
+}
+
+void testMaskRows(const cRasterKernels& t, uint32 seed, cCounts& counts)
+{
+    cRandom rnd(seed);
+    for (uint32 w = 0; w < ROW_WIDTH_COUNT; w++)
+    {
+        const uint32 n = ROW_WIDTHS[w];
+        for (uint32 start = 0; start < 4; start++)
+        {
+            const uint32 pos = ROW_PAD + start;
+            const uint32 wordSize = pos + n + ROW_PAD;
+            const uint32 byteSize = start + n + ROW_PAD;
+
+            // overMaskRow: dst = (src * mask) OVER dst, the mask bytes at a byte offset.
+            {
+                cArray<uint32> dst, src, expect;
+                cArray<uint8> mask;
+                dst.changeSize(wordSize);
+                src.changeSize(wordSize);
+                mask.changeSize(byteSize);
+                for (uint32 i = 0; i < wordSize; i++)
+                {
+                    dst[i] = ROW_GUARD_WORD;
+                    src[i] = wildPixel(rnd);
+                }
+                for (uint32 i = 0; i < byteSize; i++)
+                    mask[i] = (uint8)wildAlpha(rnd);
+                for (uint32 i = 0; i < n; i++)
+                    dst[pos + i] = wildPixel(rnd);
+                copyWords(expect, dst);
+                for (uint32 i = 0; i < n; i++)
+                    expect[pos + i] = rasterKernelCombinePixel(RASTER_PICT_OVER, src[pos + i], dst[pos + i],
+                                                               true, (uint32)mask[start + i] << 24, false);
+                t.overMaskRow(dst.getBuffer() + pos, src.getBuffer() + pos, mask.getBuffer() + start, n);
+                counts.mismatches += countDiffWords(dst, expect);
+                counts.pixels += n;
+                counts.calls++;
+            }
+
+            // expandA8Row: alpha-only pixels from the bytes.
+            {
+                cArray<uint32> dst, expect;
+                cArray<uint8> a8;
+                dst.changeSize(wordSize);
+                a8.changeSize(byteSize);
+                for (uint32 i = 0; i < wordSize; i++)
+                    dst[i] = ROW_GUARD_WORD;
+                for (uint32 i = 0; i < byteSize; i++)
+                    a8[i] = (uint8)wildAlpha(rnd);
+                copyWords(expect, dst);
+                for (uint32 i = 0; i < n; i++)
+                    expect[pos + i] = (uint32)a8[start + i] << 24;
+                t.expandA8Row(dst.getBuffer() + pos, a8.getBuffer() + start, n);
+                counts.mismatches += countDiffWords(dst, expect);
+                counts.pixels += n;
+                counts.calls++;
+            }
+
+            // packA8Row: the alpha bytes of a row, the other bytes of the store kept.
+            {
+                cArray<uint32> src;
+                cArray<uint8> a8, expect;
+                src.changeSize(wordSize);
+                a8.changeSize(byteSize);
+                for (uint32 i = 0; i < wordSize; i++)
+                    src[i] = wildPixel(rnd);
+                for (uint32 i = 0; i < byteSize; i++)
+                    a8[i] = GUARD_BYTE;
+                copyBytes(expect, a8);
+                for (uint32 i = 0; i < n; i++)
+                    expect[start + i] = (uint8)(src[pos + i] >> 24);
+                t.packA8Row(a8.getBuffer() + start, src.getBuffer() + pos, n);
+                counts.mismatches += countDiffBytes(a8, expect);
+                counts.pixels += n;
+                counts.calls++;
+            }
+
+            // expandA1Row and packA1Row: every bit offset of the first byte, the bits of the
+            // row and the bits next to it.
+            for (uint32 bit0 = 0; bit0 < 8; bit0++)
+            {
+                const uint32 bitBytes = (bit0 + n + 7) / 8;
+                const uint32 bytesA1 = start + bitBytes + ROW_PAD;
+
+                cArray<uint32> dst, expect;
+                cArray<uint8> bits;
+                dst.changeSize(wordSize);
+                bits.changeSize(bytesA1);
+                for (uint32 i = 0; i < wordSize; i++)
+                    dst[i] = ROW_GUARD_WORD;
+                for (uint32 i = 0; i < bytesA1; i++)
+                    bits[i] = (uint8)rnd.byte();
+                copyWords(expect, dst);
+                for (uint32 i = 0; i < n; i++)
+                {
+                    const uint32 b = bit0 + i;
+                    const bool set = ((bits[start + (b >> 3)] >> (b & 7)) & 1) != 0;
+                    expect[pos + i] = set ? 0xFF000000u : 0;
+                }
+                t.expandA1Row(dst.getBuffer() + pos, bits.getBuffer() + start, bit0, n);
+                counts.mismatches += countDiffWords(dst, expect);
+                counts.pixels += n;
+                counts.calls++;
+
+                cArray<uint32> src;
+                cArray<uint8> packed, packExpect;
+                src.changeSize(wordSize);
+                packed.changeSize(bytesA1);
+                for (uint32 i = 0; i < wordSize; i++)
+                    src[i] = wildPixel(rnd);
+                for (uint32 i = 0; i < bytesA1; i++)
+                    packed[i] = (uint8)rnd.byte();
+                copyBytes(packExpect, packed);
+                for (uint32 i = 0; i < n; i++)
+                {
+                    const uint32 b = bit0 + i;
+                    const uint8 bit = (uint8)(1u << (b & 7));
+                    uint8& target = packExpect[start + (b >> 3)];
+                    if ((src[pos + i] >> 24) >= 0x80)
+                        target |= bit;
+                    else
+                        target &= (uint8)~bit;
+                }
+                t.packA1Row(packed.getBuffer() + start, bit0, src.getBuffer() + pos, n);
+                counts.mismatches += countDiffBytes(packed, packExpect);
+                counts.pixels += n;
+                counts.calls++;
+            }
+        }
+    }
+}
+
 void testLevel(RasterSimdLevel level, cCounts& counts)
 {
     const cRasterKernels* t = availableTable(level);
@@ -912,6 +1097,7 @@ void testLevel(RasterSimdLevel level, cCounts& counts)
     testEdgeRows(*t, counts);
     testRopRows(*t, 2000 + (uint32)level, counts);
     testGatherRows(*t, 3000 + (uint32)level, counts);
+    testMaskRows(*t, 4000 + (uint32)level, counts);
 }
 
 } // namespace

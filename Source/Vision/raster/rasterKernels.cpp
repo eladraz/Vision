@@ -306,6 +306,47 @@ void cRasterKernelsScalar::gatherRow32(uint32* dst, const uint32* src, const uin
         dst[i] = src[idx[i]];
 }
 
+void cRasterKernelsScalar::overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                                       uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        dst[i] = overMasked(src[i], mask[i], dst[i]);
+}
+
+void cRasterKernelsScalar::expandA8Row(uint32* dst, const uint8* a8, uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        dst[i] = (uint32)a8[i] << 24;
+}
+
+void cRasterKernelsScalar::packA8Row(uint8* a8, const uint32* src, uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        a8[i] = (uint8)(src[i] >> 24);
+}
+
+void cRasterKernelsScalar::expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        dst[i] = ((bits[b >> 3] >> (b & 7)) & 1) ? 0xFF000000u : 0;
+    }
+}
+
+void cRasterKernelsScalar::packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        const uint8 bit = (uint8)(1u << (b & 7));
+        if ((src[i] >> 24) >= 0x80)
+            bits[b >> 3] |= bit;
+        else
+            bits[b >> 3] &= (uint8)~bit;
+    }
+}
+
 const cRasterKernels& rasterKernelsScalar()
 {
     static cRasterKernelsScalar kernels;

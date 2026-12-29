@@ -82,6 +82,12 @@ public:
                           uint32 n) const override;
     virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
                              uint32 n) const override;
+    virtual void overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                             uint32 n) const override;
+    virtual void expandA8Row(uint32* dst, const uint8* a8, uint32 n) const override;
+    virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override;
+    virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override;
+    virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override;
 };
 
 typedef __m128i cVec;
@@ -442,6 +448,133 @@ void cRasterKernelsSse2::gatherRow32(uint32* dst, const uint32* src, const uint3
 {
     for (uint32 i = 0; i < n; i++)
         dst[i] = src[idx[i]];
+}
+
+// OVER of a source row with a unified mask byte per pixel: the composeLoop MODE 1 arithmetic
+// with the mask bytes read in place (four at a time).
+void cRasterKernelsSse2::overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                                     uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec sLo, sHi, dLo, dHi, mLo, mHi;
+        unpackPixels(loadPixels(src + i), sLo, sHi);
+        unpackPixels(loadPixels(dst + i), dLo, dHi);
+        unpackPixels(maskPixels4(mask + i), mLo, mHi);
+        mLo = alphaLanes(mLo);
+        mHi = alphaLanes(mHi);
+        cVec rLo = composeLanes<RASTER_PICT_OVER, true>(sLo, dLo, mLo);
+        cVec rHi = composeLanes<RASTER_PICT_OVER, true>(sHi, dHi, mHi);
+        storePixels(dst + i, packPixels(rLo, rHi));
+    }
+    for (; i < n; i++)
+        dst[i] = rasterKernelCombinePixel(RASTER_PICT_OVER, src[i], dst[i], true, (uint32)mask[i] << 24, false);
+}
+
+// A8 to alpha-only pixels: 16 bytes per iteration, zero-extended by unpacks.
+void cRasterKernelsSse2::expandA8Row(uint32* dst, const uint8* a8, uint32 n) const
+{
+    const cVec zero = _mm_setzero_si128();
+    uint32 i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        cVec x = _mm_loadu_si128((const cVec*)(a8 + i));
+        cVec lo8 = _mm_unpacklo_epi8(zero, x);
+        cVec hi8 = _mm_unpackhi_epi8(zero, x);
+        storePixels(dst + i, _mm_unpacklo_epi16(zero, lo8));
+        storePixels(dst + i + 4, _mm_unpackhi_epi16(zero, lo8));
+        storePixels(dst + i + 8, _mm_unpacklo_epi16(zero, hi8));
+        storePixels(dst + i + 12, _mm_unpackhi_epi16(zero, hi8));
+    }
+    for (; i < n; i++)
+        dst[i] = (uint32)a8[i] << 24;
+}
+
+// The top bytes of 16 pixels as 16 bytes: the arithmetic shift of each dword is a logical
+// one (the values are 0..255), then two saturating packs with values in range (no change).
+void cRasterKernelsSse2::packA8Row(uint8* a8, const uint32* src, uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        cVec v0 = _mm_srli_epi32(loadPixels(src + i), 24);
+        cVec v1 = _mm_srli_epi32(loadPixels(src + i + 4), 24);
+        cVec v2 = _mm_srli_epi32(loadPixels(src + i + 8), 24);
+        cVec v3 = _mm_srli_epi32(loadPixels(src + i + 12), 24);
+        cVec w0 = _mm_packs_epi32(v0, v1);
+        cVec w1 = _mm_packs_epi32(v2, v3);
+        _mm_storeu_si128((cVec*)(a8 + i), _mm_packus_epi16(w0, w1));
+    }
+    for (; i < n; i++)
+        a8[i] = (uint8)(src[i] >> 24);
+}
+
+// The eight bits starting at bit index b of 'bits' (LSB first); the byte after the
+// first one is read only when b is not byte aligned, and only for whole blocks.
+inline uint32 a1Byte(const uint8* bits, uint32 b)
+{
+    const uint32 q = b >> 3;
+    const uint32 s = b & 7;
+    uint32 w = bits[q];
+    if (s != 0)
+        w |= (uint32)bits[q + 1] << 8;
+    return (w >> s) & 0xFF;
+}
+
+// A1 to alpha-only pixels, eight pixels per block: the block's bit byte is broadcast and
+// each lane tests its own bit.
+void cRasterKernelsSse2::expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const
+{
+    const cVec laneBits0 = _mm_setr_epi32(1, 2, 4, 8);
+    const cVec laneBits1 = _mm_setr_epi32(16, 32, 64, 128);
+    const cVec top = _mm_set1_epi32((int)0xFF000000u);
+    uint32 i = 0;
+    for (; i + 8 <= n; i += 8)
+    {
+        const uint32 m = a1Byte(bits, bit0 + i);
+        const cVec v = _mm_set1_epi32((int)m);
+        cVec lo = _mm_cmpeq_epi32(_mm_and_si128(v, laneBits0), laneBits0);
+        cVec hi = _mm_cmpeq_epi32(_mm_and_si128(v, laneBits1), laneBits1);
+        storePixels(dst + i, _mm_and_si128(lo, top));
+        storePixels(dst + i + 4, _mm_and_si128(hi, top));
+    }
+    for (; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        dst[i] = ((bits[b >> 3] >> (b & 7)) & 1) ? 0xFF000000u : 0;
+    }
+}
+
+// The alpha sign bits of eight pixels as one byte, merged into the bits of a whole block
+// (the bits outside the block are kept).
+void cRasterKernelsSse2::packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + 8 <= n; i += 8)
+    {
+        const uint32 m = (uint32)_mm_movemask_ps(_mm_castsi128_ps(loadPixels(src + i))) |
+                         ((uint32)_mm_movemask_ps(_mm_castsi128_ps(loadPixels(src + i + 4))) << 4);
+        const uint32 b = bit0 + i;
+        const uint32 q = b >> 3;
+        const uint32 s = b & 7;
+        if (s == 0)
+        {
+            bits[q] = (uint8)m;
+            continue;
+        }
+        bits[q] = (uint8)((bits[q] & ~(0xFF << s)) | (m << s));
+        bits[q + 1] = (uint8)((bits[q + 1] & ~(0xFF >> (8 - s))) | (m >> (8 - s)));
+    }
+    for (; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        const uint8 bit = (uint8)(1u << (b & 7));
+        if ((src[i] >> 24) >= 0x80)
+            bits[b >> 3] |= bit;
+        else
+            bits[b >> 3] &= (uint8)~bit;
+    }
 }
 
 } // namespace

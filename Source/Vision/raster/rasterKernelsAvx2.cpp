@@ -67,6 +67,12 @@
 
 #include <immintrin.h>
 
+// A row remainder of four or more pixels goes to the SSE2 kernel (it runs them in one vector),
+// so a glyph row of twelve pixels does not run four pixels through the scalar path.
+#if defined(VISION_HAVE_SSE2_KERNELS) && !defined(VISION_NO_SIMD)
+#define VISION_AVX2_SSE2_TAIL 1
+#endif
+
 namespace {
 
 // The AVX2 kernels.
@@ -90,6 +96,12 @@ public:
                           uint32 n) const override;
     virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
                              uint32 n) const override;
+    virtual void overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                             uint32 n) const override;
+    virtual void expandA8Row(uint32* dst, const uint8* a8, uint32 n) const override;
+    virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override;
+    virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override;
+    virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override;
 };
 
 typedef __m256i cVec;
@@ -234,6 +246,13 @@ void composeLoop(uint32* dst, const uint32* src, const uint32* mask, uint32 n)
         }
         storePixels(dst + i, packPixels(rLo, rHi));
     }
+#ifdef VISION_AVX2_SSE2_TAIL
+    if (n - i >= 4)
+    {
+        rasterKernelsSse2().composeRow(OP, dst + i, src + i, (MODE != 0) ? mask + i : NULL, MODE == 2, n - i);
+        return;
+    }
+#endif
     for (; i < n; i++)
     {
         uint32 m = (MODE != 0) ? mask[i] : 0;
@@ -310,6 +329,13 @@ void cRasterKernelsAvx2::overSolidRow(uint32* dst, uint32 solid, uint32 n) const
         cVec rHi = combineLanes<RASTER_PICT_OVER>(sHi, saHi, dHi, dHi);
         storePixels(dst + i, packPixels(rLo, rHi));
     }
+#ifdef VISION_AVX2_SSE2_TAIL
+    if (n - i >= 4)
+    {
+        rasterKernelsSse2().overSolidRow(dst + i, solid, n - i);
+        return;
+    }
+#endif
     for (; i < n; i++)
         dst[i] = rasterKernelCombinePixel(RASTER_PICT_OVER, solid, dst[i], false, 0, false);
 }
@@ -339,6 +365,13 @@ void cRasterKernelsAvx2::overRow(uint32* dst, const uint32* src, uint32 n) const
         cVec rHi = composeLanes<RASTER_PICT_OVER, false>(sHi, dHi, sHi);
         storePixels(dst + i, packPixels(rLo, rHi));
     }
+#ifdef VISION_AVX2_SSE2_TAIL
+    if (n - i >= 4)
+    {
+        rasterKernelsSse2().overRow(dst + i, src + i, n - i);
+        return;
+    }
+#endif
     for (; i < n; i++)
         dst[i] = rasterKernelCombinePixel(RASTER_PICT_OVER, src[i], dst[i], false, 0, false);
 }
@@ -369,6 +402,13 @@ void cRasterKernelsAvx2::overMaskSolidRow(uint32* dst, uint32 solid, const uint8
         cVec rHi = combineLanes<RASTER_PICT_OVER>(mulUn8(sHi, mHi), mulUn8(saHi, mHi), dHi, dHi);
         storePixels(dst + i, packPixels(rLo, rHi));
     }
+#ifdef VISION_AVX2_SSE2_TAIL
+    if (n - i >= 4)
+    {
+        rasterKernelsSse2().overMaskSolidRow(dst + i, solid, mask + i, n - i);
+        return;
+    }
+#endif
     for (; i < n; i++)
         dst[i] = rasterKernelCombinePixel(RASTER_PICT_OVER, solid, dst[i], true, (uint32)mask[i] << 24, false);
 }
@@ -455,6 +495,122 @@ void cRasterKernelsAvx2::gatherRow32(uint32* dst, const uint32* src, const uint3
     }
     for (; i < n; i++)
         dst[i] = src[idx[i]];
+}
+
+// OVER of a source row with a unified mask byte per pixel (composeLoop MODE 1, mask bytes
+// read in place, eight at a time).
+void cRasterKernelsAvx2::overMaskRow(uint32* dst, const uint32* src, const uint8* mask,
+                                     uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec sLo, sHi, dLo, dHi, mLo, mHi;
+        unpackPixels(loadPixels(src + i), sLo, sHi);
+        unpackPixels(loadPixels(dst + i), dLo, dHi);
+        unpackPixels(maskPixels8(mask + i), mLo, mHi);
+        mLo = alphaLanes(mLo);
+        mHi = alphaLanes(mHi);
+        cVec rLo = composeLanes<RASTER_PICT_OVER, true>(sLo, dLo, mLo);
+        cVec rHi = composeLanes<RASTER_PICT_OVER, true>(sHi, dHi, mHi);
+        storePixels(dst + i, packPixels(rLo, rHi));
+    }
+#ifdef VISION_AVX2_SSE2_TAIL
+    if (n - i >= 4)
+    {
+        rasterKernelsSse2().overMaskRow(dst + i, src + i, mask + i, n - i);
+        return;
+    }
+#endif
+    for (; i < n; i++)
+        dst[i] = rasterKernelCombinePixel(RASTER_PICT_OVER, src[i], dst[i], true, (uint32)mask[i] << 24, false);
+}
+
+// A8 to alpha-only pixels, eight bytes per iteration (zero-extended to dwords, then shifted).
+void cRasterKernelsAvx2::expandA8Row(uint32* dst, const uint8* a8, uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+        storePixels(dst + i, _mm256_slli_epi32(_mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i*)(a8 + i))), 24));
+    for (; i < n; i++)
+        dst[i] = (uint32)a8[i] << 24;
+}
+
+// The top bytes of 16 pixels. After the packs the words are in the order 0-3, 8-11, 4-7,
+// 12-15; the permute restores 0-15, and the second pack and permute give the 16 bytes in
+// the low half (every value is 0..255, so the saturations do nothing).
+void cRasterKernelsAvx2::packA8Row(uint8* a8, const uint32* src, uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        cVec v0 = _mm256_srli_epi32(loadPixels(src + i), 24);
+        cVec v1 = _mm256_srli_epi32(loadPixels(src + i + 8), 24);
+        cVec w = _mm256_permute4x64_epi64(_mm256_packs_epi32(v0, v1), 0xD8);
+        cVec b = _mm256_permute4x64_epi64(_mm256_packus_epi16(w, w), 0x08);
+        _mm_storeu_si128((__m128i*)(a8 + i), _mm256_castsi256_si128(b));
+    }
+    for (; i < n; i++)
+        a8[i] = (uint8)(src[i] >> 24);
+}
+
+// The eight bits starting at bit index b of 'bits' (LSB first).
+inline uint32 a1Byte(const uint8* bits, uint32 b)
+{
+    const uint32 q = b >> 3;
+    const uint32 s = b & 7;
+    uint32 w = bits[q];
+    if (s != 0)
+        w |= (uint32)bits[q + 1] << 8;
+    return (w >> s) & 0xFF;
+}
+
+// A1 to alpha-only pixels, eight pixels per block.
+void cRasterKernelsAvx2::expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const
+{
+    const cVec laneBits = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
+    const cVec top = _mm256_set1_epi32((int)0xFF000000u);
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec v = _mm256_set1_epi32((int)a1Byte(bits, bit0 + i));
+        cVec sel = _mm256_cmpeq_epi32(_mm256_and_si256(v, laneBits), laneBits);
+        storePixels(dst + i, _mm256_and_si256(sel, top));
+    }
+    for (; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        dst[i] = ((bits[b >> 3] >> (b & 7)) & 1) ? 0xFF000000u : 0;
+    }
+}
+
+// The alpha sign bits of eight pixels as one byte merged into the whole block's bits.
+void cRasterKernelsAvx2::packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        const uint32 m = (uint32)_mm256_movemask_ps(_mm256_castsi256_ps(loadPixels(src + i)));
+        const uint32 b = bit0 + i;
+        const uint32 q = b >> 3;
+        const uint32 s = b & 7;
+        if (s == 0)
+        {
+            bits[q] = (uint8)m;
+            continue;
+        }
+        bits[q] = (uint8)((bits[q] & ~(0xFF << s)) | (m << s));
+        bits[q + 1] = (uint8)((bits[q + 1] & ~(0xFF >> (8 - s))) | (m >> (8 - s)));
+    }
+    for (; i < n; i++)
+    {
+        const uint32 b = bit0 + i;
+        const uint8 bit = (uint8)(1u << (b & 7));
+        if ((src[i] >> 24) >= 0x80)
+            bits[b >> 3] |= bit;
+        else
+            bits[b >> 3] &= (uint8)~bit;
+    }
 }
 
 } // namespace
