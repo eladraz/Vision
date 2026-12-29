@@ -130,3 +130,8 @@ option(VISION_WEB_IMAGES "Test the native web image decoders" ON)
 if(VISION_WEB_IMAGES)
     target_sources(vision_tests PRIVATE test_webImage.cpp)
 endif()
+
+# The raster benchmark is not part of the default build or the test run:
+# cmake --build tests/build --target vision_bench, then ./out/bin/vision_bench.
+add_executable(vision_bench EXCLUDE_FROM_ALL bench_raster.cpp)
+target_link_libraries(vision_bench ${VISION_LIB} ${XSTL_LIB} ${CMAKE_THREAD_LIBS_INIT})
