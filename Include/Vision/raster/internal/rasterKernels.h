@@ -99,6 +99,16 @@ public:
 
     // Copy n pixels with memmove semantics (overlap allowed, src and dst may be equal).
     virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const = 0;
+
+    // ROP3 over a row of 32 bit raw pixels: dst[i] = rasterRop3Eval(rop3, pattern, src[i],
+    // dst[i]). pattern is already masked. When the ROP does not use the source, src may be
+    // any readable row of n pixels (the caller passes dst): its values are not used. src
+    // and dst are equal or do not overlap.
+    virtual void ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                          uint32 n) const = 0;
+
+    // Gather: dst[i] = src[idx[i]] for i < n. dst and src do not overlap.
+    virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx, uint32 n) const = 0;
 };
 
 // The portable kernels: every method, without vector instructions. The SIMD classes
@@ -117,6 +127,10 @@ public:
                                   uint32 n) const override;
     virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const override;
     virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                          uint32 n) const override;
+    virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                             uint32 n) const override;
 };
 
 // The scalar kernels (always available).
@@ -130,6 +144,10 @@ const cRasterKernels& rasterKernelsAvx2();
 #endif
 #if defined(VISION_HAVE_NEON_KERNELS) && !defined(VISION_NO_SIMD)
 const cRasterKernels& rasterKernelsNeon();
+// The NEON blit kernels (rasterKernelsNeonBlit.cpp), for the NEON class.
+void rasterKernelsNeonRopRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                               uint32 n);
+void rasterKernelsNeonGatherRow32(uint32* dst, const uint32* src, const uint32* idx, uint32 n);
 #endif
 
 // The table selected for this process (computed on the first call).

@@ -78,6 +78,10 @@ public:
                                   uint32 n) const override;
     virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const override;
     virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                          uint32 n) const override;
+    virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                             uint32 n) const override;
 };
 
 typedef __m128i cVec;
@@ -391,6 +395,53 @@ void cRasterKernelsSse2::copyRow32(uint32* dst, const uint32* src, uint32 n) con
             dst[i] = src[i];
         }
     }
+}
+
+// ROP3 of a row. The truth table t selects the minterms of (P, S, D); m[i] is all ones when
+// minterm i is in the result. The minterm of index i uses P, S, D when bit 2, 1, 0 of i is set,
+// else their complements (the same order as rasterRop3Eval()).
+inline cVec ropVec(const cVec* m, cVec p, cVec s, cVec d)
+{
+    const cVec ones = _mm_set1_epi32(-1);
+    const cVec np = _mm_xor_si128(p, ones);
+    const cVec ns = _mm_xor_si128(s, ones);
+    const cVec nd = _mm_xor_si128(d, ones);
+    cVec r = _mm_and_si128(m[0], _mm_and_si128(np, _mm_and_si128(ns, nd)));
+    r = _mm_or_si128(r, _mm_and_si128(m[1], _mm_and_si128(np, _mm_and_si128(ns, d))));
+    r = _mm_or_si128(r, _mm_and_si128(m[2], _mm_and_si128(np, _mm_and_si128(s, nd))));
+    r = _mm_or_si128(r, _mm_and_si128(m[3], _mm_and_si128(np, _mm_and_si128(s, d))));
+    r = _mm_or_si128(r, _mm_and_si128(m[4], _mm_and_si128(p, _mm_and_si128(ns, nd))));
+    r = _mm_or_si128(r, _mm_and_si128(m[5], _mm_and_si128(p, _mm_and_si128(ns, d))));
+    r = _mm_or_si128(r, _mm_and_si128(m[6], _mm_and_si128(p, _mm_and_si128(s, nd))));
+    r = _mm_or_si128(r, _mm_and_si128(m[7], _mm_and_si128(p, _mm_and_si128(s, d))));
+    return r;
+}
+
+void cRasterKernelsSse2::ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                                  uint32 n) const
+{
+    const uint32 t = rasterRop3Table(rop3);
+    cVec m[8];
+    for (uint32 i = 0; i < 8; i++)
+        m[i] = _mm_set1_epi32(-(int)((t >> i) & 1));
+    const cVec p = _mm_set1_epi32((int)pattern);
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec s = loadPixels(src + i);
+        cVec d = loadPixels(dst + i);
+        storePixels(dst + i, ropVec(m, p, s, d));
+    }
+    for (; i < n; i++)
+        dst[i] = rasterRop3Eval(rop3, pattern, src[i], dst[i]);
+}
+
+// SSE2 has no gather instruction: the loads are scalar, the loop is the same.
+void cRasterKernelsSse2::gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                                     uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        dst[i] = src[idx[i]];
 }
 
 } // namespace

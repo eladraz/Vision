@@ -510,9 +510,15 @@ void cRasterSurface::fillAll(pixelFormat pixel)
     if ((m_width == 0) || (m_height == 0))
         return;
     pixel &= m_format.pixelMask();
+    uint32 bpp = m_format.bitsPerPixel;
     for (uint32 y = 0; y < m_height; y++)
     {
         uint8* row = rowPtr(y);
+        if (bpp >= 8)
+        {
+            rasterFillPixels(row, 0, m_width, pixel, bpp);
+            continue;
+        }
         for (uint32 x = 0; x < m_width; x++)
         {
             rasterSetRaw(row, x, m_format, pixel);

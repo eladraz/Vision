@@ -811,6 +811,98 @@ void testEdgeRows(const cRasterKernels& t, cCounts& counts)
     }
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Blit rows: ropRow32 (every ROP3 truth table) and gatherRow32
+
+// n random words
+void randomWords(cRandom& rnd, cArray<uint32>& words, uint32 n)
+{
+    words.changeSize(n);
+    for (uint32 i = 0; i < n; i++)
+        words[i] = rnd.next() * 2654435761u ^ rnd.next();
+}
+
+// ropRow32 on rows of every width and misalignment, for all 256 truth tables, with the
+// source row and with no source (the destination row is passed as the source: the ROP
+// does not use it). The row must equal rasterRop3Eval() pixel by pixel, and the guard
+// words around it must survive.
+void testRopRows(const cRasterKernels& t, uint32 seed, cCounts& counts)
+{
+    cRandom rnd(seed);
+    for (uint32 w = 0; w < ROW_WIDTH_COUNT; w++)
+    {
+        uint32 n = ROW_WIDTHS[w];
+        cArray<uint32> srcRow;
+        randomWords(rnd, srcRow, n);
+        for (uint32 start = 0; start < 4; start++)
+        {
+            uint32 pos = ROW_PAD + start;
+            uint32 size = pos + n + ROW_PAD;
+            for (uint32 table = 0; table < 256; table++)
+            {
+                uint32 rop3 = table << 16;
+                uint32 pattern = rnd.next() * 2654435761u;
+                for (uint32 pass = 0; pass < 2; pass++)
+                {
+                    // The store: guard words, and random values inside the row
+                    cArray<uint32> store;
+                    store.changeSize(size);
+                    for (uint32 i = 0; i < size; i++)
+                        store[i] = ROW_GUARD_WORD;
+                    for (uint32 i = 0; i < n; i++)
+                        store[pos + i] = rnd.next() * 2654435761u ^ rnd.next();
+
+                    cArray<uint32> want;
+                    want.changeSize(n);
+                    for (uint32 i = 0; i < n; i++)
+                    {
+                        uint32 d = store[pos + i];
+                        uint32 sv = (pass == 0) ? srcRow[i] : d;
+                        want[i] = rasterRop3Eval(rop3, pattern, sv, d);
+                    }
+                    const uint32* srcPtr = (pass == 0) ? srcRow.getBuffer() : store.getBuffer() + pos;
+                    t.ropRow32(store.getBuffer() + pos, srcPtr, pattern, rop3, n);
+                    checkGuardedRow(store, pos, n, store, want, counts);
+                    counts.calls++;
+                }
+            }
+        }
+    }
+}
+
+// gatherRow32 against dst[i] = src[idx[i]] on every width and misalignment.
+void testGatherRows(const cRasterKernels& t, uint32 seed, cCounts& counts)
+{
+    cRandom rnd(seed);
+    for (uint32 w = 0; w < ROW_WIDTH_COUNT; w++)
+    {
+        uint32 n = ROW_WIDTHS[w];
+        uint32 srcN = n + 3;
+        cArray<uint32> src;
+        randomWords(rnd, src, srcN);
+        cArray<uint32> idx;
+        idx.changeSize(n);
+        cArray<uint32> want;
+        want.changeSize(n);
+        for (uint32 i = 0; i < n; i++)
+        {
+            idx[i] = rnd.below(srcN);
+            want[i] = src[idx[i]];
+        }
+        for (uint32 start = 0; start < 4; start++)
+        {
+            uint32 pos = ROW_PAD + start;
+            cArray<uint32> store;
+            store.changeSize(pos + n + ROW_PAD);
+            for (uint32 i = 0; i < store.getSize(); i++)
+                store[i] = ROW_GUARD_WORD;
+            t.gatherRow32(store.getBuffer() + pos, src.getBuffer(), idx.getBuffer(), n);
+            checkGuardedRow(store, pos, n, store, want, counts);
+            counts.calls++;
+        }
+    }
+}
+
 void testLevel(RasterSimdLevel level, cCounts& counts)
 {
     const cRasterKernels* t = availableTable(level);
@@ -818,6 +910,8 @@ void testLevel(RasterSimdLevel level, cCounts& counts)
         return;
     testKernelRows(*t, 1000 + (uint32)level, counts);
     testEdgeRows(*t, counts);
+    testRopRows(*t, 2000 + (uint32)level, counts);
+    testGatherRows(*t, 3000 + (uint32)level, counts);
 }
 
 } // namespace

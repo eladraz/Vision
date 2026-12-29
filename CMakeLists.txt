@@ -99,6 +99,7 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterFill.cpp
 	Source/Vision/raster/rasterComposite.cpp
 	Source/Vision/raster/rasterKernels.cpp
+	Source/Vision/raster/rasterKernelsNeonBlit.cpp
 	Source/Vision/raster/rasterGlyph.cpp
 	Source/Vision/raster/rasterTrapezoid.cpp
 	Source/Vision/raster/rasterPalette.cpp

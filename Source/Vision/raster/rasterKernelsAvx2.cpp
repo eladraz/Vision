@@ -86,6 +86,10 @@ public:
                                   uint32 n) const override;
     virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const override;
     virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                          uint32 n) const override;
+    virtual void gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                             uint32 n) const override;
 };
 
 typedef __m256i cVec;
@@ -398,6 +402,59 @@ void cRasterKernelsAvx2::copyRow32(uint32* dst, const uint32* src, uint32 n) con
             dst[i] = src[i];
         }
     }
+}
+
+// ROP3 of a row, eight pixels per vector. m[i] is all ones when minterm i is in the truth
+// table; the minterm of index i takes P, S, D where bit 2, 1, 0 of i is set, else complements.
+inline cVec ropVec(const cVec* m, cVec p, cVec s, cVec d)
+{
+    const cVec ones = _mm256_set1_epi32(-1);
+    const cVec np = _mm256_xor_si256(p, ones);
+    const cVec ns = _mm256_xor_si256(s, ones);
+    const cVec nd = _mm256_xor_si256(d, ones);
+    cVec r = _mm256_and_si256(m[0], _mm256_and_si256(np, _mm256_and_si256(ns, nd)));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[1], _mm256_and_si256(np, _mm256_and_si256(ns, d))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[2], _mm256_and_si256(np, _mm256_and_si256(s, nd))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[3], _mm256_and_si256(np, _mm256_and_si256(s, d))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[4], _mm256_and_si256(p, _mm256_and_si256(ns, nd))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[5], _mm256_and_si256(p, _mm256_and_si256(ns, d))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[6], _mm256_and_si256(p, _mm256_and_si256(s, nd))));
+    r = _mm256_or_si256(r, _mm256_and_si256(m[7], _mm256_and_si256(p, _mm256_and_si256(s, d))));
+    return r;
+}
+
+void cRasterKernelsAvx2::ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                                  uint32 n) const
+{
+    const uint32 t = rasterRop3Table(rop3);
+    cVec m[8];
+    for (uint32 i = 0; i < 8; i++)
+        m[i] = _mm256_set1_epi32(-(int)((t >> i) & 1));
+    const cVec p = _mm256_set1_epi32((int)pattern);
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec s = loadPixels(src + i);
+        cVec d = loadPixels(dst + i);
+        storePixels(dst + i, ropVec(m, p, s, d));
+    }
+    for (; i < n; i++)
+        dst[i] = rasterRop3Eval(rop3, pattern, src[i], dst[i]);
+}
+
+// Gather with 32 bit indices (vpgatherdd), eight pixels per vector.
+void cRasterKernelsAvx2::gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                                     uint32 n) const
+{
+    uint32 i = 0;
+    for (; i + PIXELS <= n; i += PIXELS)
+    {
+        cVec index = _mm256_loadu_si256((const cVec*)(idx + i));
+        cVec g = _mm256_i32gather_epi32((const int*)src, index, 4);
+        storePixels(dst + i, g);
+    }
+    for (; i < n; i++)
+        dst[i] = src[idx[i]];
 }
 
 } // namespace

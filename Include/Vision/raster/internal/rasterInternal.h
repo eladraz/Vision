@@ -152,4 +152,16 @@ static inline pixelFormat rasterConvertPixel(const cRasterSurface& src,
     return dst.pixelFromRGB(rgb.red, rgb.green, rgb.blue, alpha);
 }
 
+/*
+ * Solid fill of n pixels at x0 of a row of bpp bits (8, 16, 24, 32), with the raw value
+ * 'value' masked to the pixel width (rasterBlit.cpp).
+ */
+void rasterFillPixels(uint8* row, uint32 x0, uint32 n, uint32 value, uint32 bpp);
+
+/*
+ * Test hook: enables (default) or disables the blit fast paths of rasterBlit.cpp. When
+ * disabled every blit runs the generic per-pixel engine, the reference of the tests.
+ */
+void rasterBlitFastPathEnable(bool enable);
+
 #endif // __TBA_STL_VISION_RASTER_RASTERINTERNAL_H

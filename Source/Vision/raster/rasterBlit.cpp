@@ -42,7 +42,9 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterInternal.h"
+#include "Vision/raster/internal/rasterKernels.h"
 #include "Vision/raster/rasterBlit.h"
+#include "xStl/os/os.h"
 
 // How the source block of one destination pixel is reduced
 enum BlitReduce
@@ -242,13 +244,269 @@ static bool patternAt(const cBlitPlan& plan, int32 X, int32 Y, pixelFormat& out)
     return rasterBrushSample(*p.brush, p, *plan.dst, X, Y, out);
 }
 
-// Every visible destination pixel of every clip rectangle
-static void runPlan(cBlitPlan& plan)
+// Output rows and columns [j0, j1) x [i0, i1) of the plan whose destination pixel is inside
+// the clip rectangle cr
+static void clipRanges(const cBlitPlan& plan, const cRasterRect& cr, int64& i0, int64& i1,
+                       int64& j0, int64& j1)
+{
+    int64 outW = plan.x.outSize, outH = plan.y.outSize;
+    if (plan.y.dstMirror)
+    {
+        j0 = plan.y.dstStart - cr.bottom + 1;
+        j1 = plan.y.dstStart - cr.top + 1;
+    } else
+    {
+        j0 = cr.top - plan.y.dstStart;
+        j1 = cr.bottom - plan.y.dstStart;
+    }
+    if (plan.x.dstMirror)
+    {
+        i0 = plan.x.dstStart - cr.right + 1;
+        i1 = plan.x.dstStart - cr.left + 1;
+    } else
+    {
+        i0 = cr.left - plan.x.dstStart;
+        i1 = cr.right - plan.x.dstStart;
+    }
+    if (j0 < 0) j0 = 0;
+    if (i0 < 0) i0 = 0;
+    if (j1 > outH) j1 = outH;
+    if (i1 > outW) i1 = outW;
+}
+
+// The blit fast path. A job is taken here only when the result is provably the one of
+// runPlan(): 8, 16, 24 or 32 bpp, the source (if any) in the destination format, no mask,
+// no key, no reduce mode, no brush that reads pixels, and a destination that is not
+// mirrored in x. For 8, 16 and 24 bpp only SRCCOPY over identity runs and the ROPs that
+// read neither source nor destination (solid fills) are taken; 32 bpp takes every ROP3.
+// The pixel arithmetic is the same bitwise ROP3 on raw values, applied to whole rows.
+static bool gBlitFastPath = true;
+
+void rasterBlitFastPathEnable(bool enable)
+{
+    gBlitFastPath = enable;
+}
+
+static const uint32 NO_COLUMN = 0xFFFFFFFFu;
+
+// A run [a, b) of output columns whose source columns are valid
+struct cBlitRun
+{
+    uint32 a, b;
+};
+
+// The n pixels of bpp bits (8, 16, 24, 32) at x0 of row, set to the raw value 'value'
+// (masked to the pixel width). 32 bpp goes through the kernel table.
+void rasterFillPixels(uint8* row, uint32 x0, uint32 n, uint32 value, uint32 bpp)
+{
+    if (n == 0)
+        return;
+    if (bpp == 32)
+    {
+        rasterKernels().fillRow32((uint32*)(row + x0 * 4), value, n);
+        return;
+    }
+    uint32 bytes = bpp / 8;
+    uint8* first = row + x0 * bytes;
+    for (uint32 b = 0; b < bytes; b++)
+        first[b] = (uint8)(value >> (8 * b));
+    // The filled prefix is copied after itself (the copies never overlap)
+    uint32 total = n * bytes;
+    uint32 done = bytes;
+    while (done < total)
+    {
+        uint32 chunk = (done < total - done) ? done : (total - done);
+        cOS::memcpy(first + done, first, chunk);
+        done += chunk;
+    }
+}
+
+// n pixels from 'from' to 'to' (different rows, never overlapping)
+static void copyPixels(uint8* to, const uint8* from, uint32 n, uint32 bpp)
+{
+    if (n == 0)
+        return;
+    if (bpp == 32)
+        rasterKernels().copyRow32((uint32*)to, (const uint32*)from, n);
+    else
+        cOS::memcpy(to, from, n * (bpp / 8));
+}
+
+static bool runPlanFast(cBlitPlan& plan)
 {
     cRasterSurface& dst = *plan.dst;
     cRasterFormat format = dst.getFormat();
+    uint32 bpp = format.bitsPerPixel;
+    if ((bpp != 8) && (bpp != 16) && (bpp != 24) && (bpp != 32))
+        return false;
+    if (plan.hasKey || (plan.mask != NULL) || (plan.reduce != BLIT_CORNER) || plan.x.dstMirror)
+        return false;
+    if (plan.needPattern && (plan.params->brush != NULL))
+        return false;
+    if ((plan.src != NULL) && !plan.raw)
+        return false;
+
     uint32 mask = format.pixelMask();
-    int64 outW = plan.x.outSize, outH = plan.y.outSize;
+    uint32 rop = plan.rop3;
+    uint32 P = plan.params->pattern & mask;
+    bool copyRop = (rasterRop3Table(rop) == rasterRop3Table(RASTER_SRCCOPY));
+    bool fromSource = (plan.src != NULL);
+    bool usesDest = rasterRop3UsesDest(rop);
+    uint32 outW = (uint32)plan.x.outSize;
+
+    // Solid fill: no source, and the ROP does not read the destination
+    bool fill = !fromSource && !usesDest;
+    uint32 fillValue = fill ? (rasterRop3Eval(rop, P, 0, 0) & mask) : 0;
+    if ((bpp != 32) && !fill && (!fromSource || !copyRop))
+        return false;
+    // Without a source the generic engine reads S = 0: a ROP that reads S needs a zero
+    // source row, which this path does not have
+    if (!fromSource && !fill && rasterRop3UsesSource(rop))
+        return false;
+
+    // The source column of every output column, and the runs of valid columns. A run
+    // is consecutive when its source columns step by one (a plain row copy).
+    cSArray<uint32> idx;
+    cArray<cBlitRun> runs;
+    bool consecutive = true;
+    int64 sw = 0, sh = 0;
+    if (fromSource)
+    {
+        sw = plan.src->getWidth();
+        sh = plan.src->getHeight();
+        idx.changeSize(outW, false);
+        for (uint32 i = 0; i < outW; i++)
+        {
+            int64 lo = 0, hi = 0, corner = 0;
+            axisRange(plan.x, i, lo, hi, corner);
+            idx[i] = ((corner >= 0) && (corner < sw)) ? (uint32)corner : NO_COLUMN;
+        }
+        uint32 i = 0;
+        while (i < outW)
+        {
+            if (idx[i] == NO_COLUMN)
+            {
+                i++;
+                continue;
+            }
+            uint32 j = i + 1;
+            while ((j < outW) && (idx[j] != NO_COLUMN))
+            {
+                if (idx[j] != idx[j - 1] + 1)
+                    consecutive = false;
+                j++;
+            }
+            cBlitRun r = { i, j };
+            runs.append(r);
+            i = j;
+        }
+        // 8, 16 and 24 bpp rows are copied as they are: every run must be consecutive
+        if ((bpp != 32) && !consecutive)
+            return false;
+    }
+
+    // The gathered values of a run (only for ROPs on a non consecutive source)
+    cSArray<uint32> gathered;
+    if (fromSource && !consecutive && !copyRop)
+        gathered.changeSize(outW, false);
+
+    uint32 clipN = dst.hasClip() ? dst.getClipCount() : 1;
+    const cRasterKernels& k = rasterKernels();
+    for (uint32 c = 0; c < clipN; c++)
+    {
+        cRasterRect cr = dst.hasClip() ? dst.getClipRect(c) : dst.getBounds();
+        int64 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
+        clipRanges(plan, cr, i0, i1, j0, j1);
+        if ((i1 <= i0) || (j1 <= j0))
+            continue;
+
+        int32 X0 = (int32)dstCoord(plan.x, i0);
+        int32 X1 = (int32)dstCoord(plan.x, i1 - 1) + 1;
+
+        // The previous row of this clip, when it was copied from a source row
+        int64 prevRc = -1;
+        bool prevWritten = false;
+        uint8* prevRow = NULL;
+        for (int64 j = j0; j < j1; j++)
+        {
+            int32 Y = (int32)dstCoord(plan.y, j);
+            uint8* row = dst.rowPtr((uint32)Y);
+
+            if (!fromSource)
+            {
+                if (fill)
+                    rasterFillPixels(row, (uint32)X0, (uint32)(i1 - i0), fillValue, bpp);
+                else
+                    k.ropRow32((uint32*)row + X0, (uint32*)row + X0, P, rop, (uint32)(i1 - i0));
+                dst.markDirty(cRasterRect(X0, Y, X1, Y + 1));
+                continue;
+            }
+
+            int64 lo = 0, hi = 0, rc = 0;
+            axisRange(plan.y, j, lo, hi, rc);
+            if ((rc < 0) || (rc >= sh))
+            {
+                prevWritten = false;
+                continue;
+            }
+            // The same source row as the previous row: the same copy, so the row is copied
+            // from the previous destination row (ROP SRCCOPY only)
+            bool replicate = copyRop && prevWritten && (rc == prevRc);
+            const uint8* srow = plan.src->rowPtr((uint32)rc);
+
+            bool any = false;
+            int32 firstX = 0, lastX = 0;
+            for (uint32 r = 0; r < runs.getSize(); r++)
+            {
+                int64 a = runs[r].a, b = runs[r].b;
+                if (a < i0) a = i0;
+                if (b > i1) b = i1;
+                if (a >= b)
+                    continue;
+                uint32 n = (uint32)(b - a);
+                uint32 a0 = (uint32)a;
+                int32 X = (int32)dstCoord(plan.x, a);
+                uint8* to = row + (uint32)X * (bpp / 8);
+                if (!any)
+                    firstX = X;
+                lastX = X + (int32)n - 1;
+                any = true;
+                if (replicate)
+                {
+                    copyPixels(to, prevRow + (uint32)X * (bpp / 8), n, bpp);
+                } else if (copyRop)
+                {
+                    if (consecutive)
+                        copyPixels(to, srow + idx[a0] * (bpp / 8), n, bpp);
+                    else
+                        k.gatherRow32((uint32*)to, (const uint32*)srow, &idx[a0], n);
+                } else if (consecutive)
+                {
+                    k.ropRow32((uint32*)to, (const uint32*)srow + idx[a0], P, rop, n);
+                } else
+                {
+                    k.gatherRow32(&gathered[a0], (const uint32*)srow, &idx[a0], n);
+                    k.ropRow32((uint32*)to, &gathered[a0], P, rop, n);
+                }
+            }
+            if (any)
+                dst.markDirty(cRasterRect(firstX, Y, lastX + 1, Y + 1));
+            prevWritten = any;
+            prevRc = rc;
+            prevRow = row;
+        }
+    }
+    return true;
+}
+
+// Every visible destination pixel of every clip rectangle
+static void runPlan(cBlitPlan& plan)
+{
+    if (gBlitFastPath && runPlanFast(plan))
+        return;
+    cRasterSurface& dst = *plan.dst;
+    cRasterFormat format = dst.getFormat();
+    uint32 mask = format.pixelMask();
     uint32 clipN = dst.hasClip() ? dst.getClipCount() : 1;
 
     for (uint32 c = 0; c < clipN; c++)
@@ -257,28 +515,7 @@ static void runPlan(cBlitPlan& plan)
 
         // Output rows and columns whose destination pixel is inside the clip
         int64 j0, j1, i0, i1;
-        if (plan.y.dstMirror)
-        {
-            j0 = plan.y.dstStart - cr.bottom + 1;
-            j1 = plan.y.dstStart - cr.top + 1;
-        } else
-        {
-            j0 = cr.top - plan.y.dstStart;
-            j1 = cr.bottom - plan.y.dstStart;
-        }
-        if (plan.x.dstMirror)
-        {
-            i0 = plan.x.dstStart - cr.right + 1;
-            i1 = plan.x.dstStart - cr.left + 1;
-        } else
-        {
-            i0 = cr.left - plan.x.dstStart;
-            i1 = cr.right - plan.x.dstStart;
-        }
-        if (j0 < 0) j0 = 0;
-        if (i0 < 0) i0 = 0;
-        if (j1 > outH) j1 = outH;
-        if (i1 > outW) i1 = outW;
+        clipRanges(plan, cr, i0, i1, j0, j1);
 
         // The source ranges of the columns are the same for every row
         cSArray<cAxisCell> cols;

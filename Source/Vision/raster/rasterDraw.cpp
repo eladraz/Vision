@@ -46,6 +46,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterInternal.h"
+#include "Vision/raster/internal/rasterKernels.h"
 
 static int32 minInt32(int32 a, int32 b) { return (a < b) ? a : b; }
 static int32 maxInt32(int32 a, int32 b) { return (a > b) ? a : b; }
@@ -117,26 +118,8 @@ static void rop2Span(cRasterSurface& s, int64 x0, int64 x1, int32 y,
          (rop2 > RASTER_R2_WHITE)) &&
             (format.bitsPerPixel >= 8))
         {
-            // Solid fill: write the first pixel, then repeat its bytes
-            uint32 bpp = format.bitsPerPixel / 8;
-            uint8* first = row + (uint32)p * bpp;
-            rasterSetRaw(row, (uint32)p, format, pen & mask);
-            if (bpp == 1)
-            {
-                for (int32 x = 0; x < q - p; x++)
-                    first[x] = (uint8)pen;
-            } else
-            {
-                // doubling: the filled prefix is copied after itself
-                uint32 total = (uint32)(q - p) * bpp;
-                uint32 done = bpp;
-                while (done < total)
-                {
-                    uint32 chunk = (done < total - done) ? done : (total - done);
-                    cOS::memcpy(first + done, first, chunk);
-                    done += chunk;
-                }
-            }
+            // Solid fill of the run (the kernel table for 32 bpp)
+            rasterFillPixels(row, (uint32)p, (uint32)(q - p), pen & mask, format.bitsPerPixel);
             s.markDirty(cRasterRect(p, y, q, y + 1));
             continue;
         }
@@ -222,6 +205,13 @@ static void rop3Blit(cRasterSurface& dst, const cRasterRect& rect, uint32 rop3,
     uint32 bytesPerPixel = format.bitsPerPixel / 8;
     int32 blockWidth = rect.width();
 
+    // Without a source (PatBlt): a ROP that reads neither S nor D is a solid fill, and
+    // 32 bpp ROPs that read D only run as a row of the kernel table (the source is
+    // then the destination row, which the ROP does not use)
+    bool noSource = (src == NULL) && (block == NULL) && !rasterRop3UsesSource(rop3);
+    bool solidFill = noSource && !rasterRop3UsesDest(rop3) && (format.bitsPerPixel >= 8);
+    uint32 fillValue = solidFill ? (rasterRop3Eval(rop3, pattern, 0, 0) & mask) : 0;
+
     cSArray<pixelFormat> values;
     values.changeSize((uint32)visible.width(), false);
     pixelFormat* source = values.getBuffer();
@@ -235,8 +225,21 @@ static void rop3Blit(cRasterSurface& dst, const cRasterRect& rect, uint32 rop3,
             continue;
 
         int32 count = part.width();
+        const cRasterKernels& kernels = rasterKernels();
         for (int32 y = part.top; y < part.bottom; y++)
         {
+            if (solidFill)
+            {
+                rasterFillPixels(dst.rowPtr((uint32)y), (uint32)part.left, (uint32)count,
+                                 fillValue, format.bitsPerPixel);
+                continue;
+            }
+            if (noSource && (format.bitsPerPixel == 32))
+            {
+                uint32* p = (uint32*)dst.rowPtr((uint32)y) + part.left;
+                kernels.ropRow32(p, p, pattern, rop3, (uint32)count);
+                continue;
+            }
             if (rowCopy)
             {
                 const uint8* from = src->rowPtr((uint32)(oy + (y - rect.top)));

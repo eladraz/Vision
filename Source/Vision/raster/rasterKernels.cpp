@@ -292,6 +292,20 @@ void cRasterKernelsScalar::copyRow32(uint32* dst, const uint32* src, uint32 n) c
     }
 }
 
+void cRasterKernelsScalar::ropRow32(uint32* dst, const uint32* src, uint32 pattern, uint32 rop3,
+                                    uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        dst[i] = rasterRop3Eval(rop3, pattern, src[i], dst[i]);
+}
+
+void cRasterKernelsScalar::gatherRow32(uint32* dst, const uint32* src, const uint32* idx,
+                                       uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+        dst[i] = src[idx[i]];
+}
+
 const cRasterKernels& rasterKernelsScalar()
 {
     static cRasterKernelsScalar kernels;
