@@ -125,10 +125,150 @@ void rasterTrapInRectA1(const cRasterFixedTrapezoid& t, cRasterCompImage& mask, 
     }
 }
 
+// The row scratch of the A8 path: acc[i] holds the partial coverage of pixel r.left + i
+// (the partial pixels, at the two ends of each span) and diff[i] the difference of the
+// full-pixel runs (+17 where a run starts, -17 where it ends), whose prefix sum is the
+// full-pixel coverage. Both are all zero between rows.
+class cTrapScratch
+{
+public:
+    explicit cTrapScratch(uint32 width)
+    {
+        acc.changeSize(width, (uint32)0);
+        diff.changeSize(width, (int32)0);
+    }
+    cArray<uint32> acc;
+    cArray<int32> diff;
+};
+
+// The 16.16 x of a line at successive sample heights, stepped without a division. The
+// value is lineAt() of the line at the height: with (x1, y1) the endpoint of smaller y,
+// x(Y) = x1 + floor(dx * (Y - y1) / dy) and the quotient q and remainder r (0 <= r < dy)
+// of dx * (Y - y1) by dy are kept. For a step D = Y' - Y with dx * D = qd * dy + rd
+// (0 <= rd < dy), the new quotient is q + qd + floor((r + rd) / dy). Here r + rd < 2 dy, so
+// that floor is 0 or 1 and one comparison gives the exact new (q, r). The steps of the
+// sample heights are 4369 or 4370 (the quotients for those are computed once per line); any
+// other step is divided. A horizontal line (y1 == y2) is x1 at every height, as in lineAt().
+class cEdgeStepper
+{
+public:
+    cEdgeStepper() : m_flat(true), m_x1(0), m_y(0), m_y1(0), m_dx(0), m_dy(1), m_q(0), m_r(0) {}
+
+    // Starts at height y with the line 'line'.
+    void start(const cRasterFixedLine& line, int64 y)
+    {
+        int64 x1 = line.p1.x, y1 = line.p1.y, x2 = line.p2.x, y2 = line.p2.y;
+        m_y = y;
+        if (y1 == y2)
+        {
+            m_flat = true;
+            m_x1 = x1;
+            return;
+        }
+        if (y2 < y1)
+        {
+            int64 t = x1; x1 = x2; x2 = t;
+            t = y1; y1 = y2; y2 = t;
+        }
+        m_flat = false;
+        m_x1 = x1;
+        m_y1 = y1;
+        m_dx = x2 - x1;
+        m_dy = y2 - y1;
+        const int64 num = m_dx * (y - y1);
+        m_q = floorDiv(num, m_dy);
+        m_r = num - m_q * m_dy;
+        for (uint32 k = 0; k < 2; k++)
+            divideStep(STEP_OF[k], m_qd[k], m_rd[k]);
+    }
+
+    // The 16.16 x at the current height.
+    int64 value() const
+    {
+        return m_flat ? m_x1 : m_x1 + m_q;
+    }
+
+    // Moves to the height y (any height not before the current one).
+    void advance(int64 y)
+    {
+        const int64 d = y - m_y;
+        m_y = y;
+        if (m_flat)
+            return;
+        int64 qd, rd;
+        if (d == STEP_OF[0]) { qd = m_qd[0]; rd = m_rd[0]; }
+        else if (d == STEP_OF[1]) { qd = m_qd[1]; rd = m_rd[1]; }
+        else divideStep(d, qd, rd);
+        m_q += qd;
+        m_r += rd;
+        if (m_r >= m_dy)
+        {
+            m_r -= m_dy;
+            m_q++;
+        }
+    }
+
+private:
+    // The sample heights step by 65536 * 4 / 30 (4369.07): the steps are 4369 or 4370.
+    static const int64 STEP_OF[2];
+
+    // dx * d = qd * dy + rd with 0 <= rd < dy.
+    void divideStep(int64 d, int64& qd, int64& rd) const
+    {
+        const int64 product = m_dx * d;
+        qd = floorDiv(product, m_dy);
+        rd = product - qd * m_dy;
+    }
+
+    bool m_flat;
+    int64 m_x1;
+    int64 m_y;
+    int64 m_y1;
+    int64 m_dx;
+    int64 m_dy;
+    int64 m_q;
+    int64 m_r;
+    int64 m_qd[2];
+    int64 m_rd[2];
+};
+
+const int64 cEdgeStepper::STEP_OF[2] = { 4369, 4370 };
+
+// The A8 coverage of the pixel px of one span [xl, xr) of a sub-scanline, when the pixel is
+// not a full pixel of the span (or when it is one, the same formula gives 17).
+void addSpanPixel(int64 px, int64 xl, int64 xr, const cRasterRect& r, cTrapScratch& s)
+{
+    const int64 pl = px * FIXED_ONE;
+    const int64 pr = pl + FIXED_ONE;
+    const int64 a = (xl > pl) ? xl : pl;
+    const int64 b = (xr < pr) ? xr : pr;
+    if (b <= a)
+        return;
+    uint32 c;
+    if (b - a >= FIXED_ONE)
+    {
+        c = RASTER_TRAP_XLEVELS;
+    }
+    else
+    {
+        // Left-edge partial rounds half down; right-edge and both-edge partials
+        // round half up (the reference AddTraps calibration, see rasterTrapezoid.h).
+        const int64 q = (b - a) * RASTER_TRAP_XLEVELS;
+        const bool leftOnly = (xl > pl) && (xr >= pr);
+        c = (uint32)(leftOnly ? ((q + 0x7FFF) >> 16) : ((q + 0x8000) >> 16));
+    }
+    s.acc[(uint32)(px - r.left)] += c;
+}
+
 // Adds the coverage of 't' (already in mask coordinates) to the rows and columns of
-// the rectangle 'r' of the mask (A8). 'acc' holds r.getWidth() counters, all zero on entry.
+// the rectangle 'r' of the mask (A8). 'scratch' is all zero on entry and on exit.
+//
+// Within a span [xl, xr) the pixels strictly between its first and last pixel are full (their
+// bounds lie inside the span), so they are added as one run through 'diff'; only the two end
+// pixels need the partial formula. The clip to 'r' does not change this: a pixel strictly
+// between the clipped ends is still strictly between the unclipped ones.
 void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
-                      const cRasterRect& r, cArray<uint32>& acc)
+                      const cRasterRect& r, cTrapScratch& s)
 {
     uint8* bits = mask.getBits();
     const int64 stride = mask.getStride();
@@ -138,6 +278,15 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
     int64 rowLast = floorDiv(t.bottom - 1, FIXED_ONE);
     if (rowLast > r.bottom - 1)
         rowLast = r.bottom - 1;
+    if (rowFirst > rowLast)
+        return;
+
+    // The edges are stepped through the sub-scanlines of the rows in order (no gaps).
+    cEdgeStepper left;
+    cEdgeStepper right;
+    left.start(t.left, sampleY(RASTER_TRAP_SUBLINES * rowFirst));
+    right.start(t.right, sampleY(RASTER_TRAP_SUBLINES * rowFirst));
+    bool first = true;
 
     for (int64 row = rowFirst; row <= rowLast; row++)
     {
@@ -146,10 +295,16 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
         for (int64 j = 0; j < RASTER_TRAP_SUBLINES; j++)
         {
             const int64 y = sampleY(RASTER_TRAP_SUBLINES * row + j);
+            if (!first)
+            {
+                left.advance(y);
+                right.advance(y);
+            }
+            first = false;
             if (y < t.top || y >= t.bottom)
                 continue;
-            const int64 xl = lineAt(t.left, y);
-            const int64 xr = lineAt(t.right, y);
+            const int64 xl = left.value();
+            const int64 xr = right.value();
             if (xr <= xl)
                 continue;
 
@@ -164,38 +319,28 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
             if (px0 < lo) lo = px0;
             if (px1 > hi) hi = px1;
 
-            for (int64 px = px0; px <= px1; px++)
+            addSpanPixel(px0, xl, xr, r, s);
+            if (px1 > px0)
             {
-                const int64 pl = px * FIXED_ONE;
-                const int64 pr = pl + FIXED_ONE;
-                const int64 a = (xl > pl) ? xl : pl;
-                const int64 b = (xr < pr) ? xr : pr;
-                if (b <= a)
-                    continue;
-                uint32 c;
-                if (b - a >= FIXED_ONE)
+                addSpanPixel(px1, xl, xr, r, s);
+                if (px1 - px0 >= 2)
                 {
-                    c = RASTER_TRAP_XLEVELS;
+                    s.diff[(uint32)(px0 + 1 - r.left)] += RASTER_TRAP_XLEVELS;
+                    s.diff[(uint32)(px1 - r.left)] -= RASTER_TRAP_XLEVELS;
                 }
-                else
-                {
-                    // Left-edge partial rounds half down; right-edge and both-edge partials
-                    // round half up (the reference AddTraps calibration, see rasterTrapezoid.h).
-                    const int64 q = (b - a) * RASTER_TRAP_XLEVELS;
-                    const bool leftOnly = (xl > pl) && (xr >= pr);
-                    c = (uint32)(leftOnly ? ((q + 0x7FFF) >> 16) : ((q + 0x8000) >> 16));
-                }
-                acc[(uint32)(px - r.left)] += c;
             }
         }
 
-        // Store the row with the saturating add.
+        // Store the row with the saturating add (the prefix sum of 'diff' is the run coverage).
         uint8* line = bits + row * stride;
+        int64 run = 0;
         for (int64 px = lo; px <= hi; px++)
         {
-            uint32& v = acc[(uint32)(px - r.left)];
-            const uint32 cov = v;
-            v = 0;
+            const uint32 i = (uint32)(px - r.left);
+            run += s.diff[i];
+            s.diff[i] = 0;
+            const uint32 cov = s.acc[i] + (uint32)run;
+            s.acc[i] = 0;
             if (cov == 0)
                 continue;
             const uint32 sum = line[px] + cov;
@@ -233,7 +378,7 @@ void checkMask(const cRasterCompImage& mask)
 
 // Adds one trapezoid, offset by (xOff, yOff) pixels, to the rectangles of the mask.
 void addTrapezoid(cRasterCompImage& mask, const cArray<cRasterRect>& rects, int32 xOff, int32 yOff,
-                  const cRasterFixedTrapezoid& t, cArray<uint32>& acc)
+                  const cRasterFixedTrapezoid& t, cTrapScratch& scratch)
 {
     cRasterFixedTrapezoid s;
     s.top = (int32)shiftFixed(t.top, yOff);
@@ -250,7 +395,7 @@ void addTrapezoid(cRasterCompImage& mask, const cArray<cRasterRect>& rects, int3
         if (a1)
             rasterTrapInRectA1(s, mask, rects[i]);
         else
-            rasterTrapInRect(s, mask, rects[i], acc);
+            rasterTrapInRect(s, mask, rects[i], scratch);
     }
 }
 
@@ -307,21 +452,20 @@ void rasterAddTrapezoids(cRasterCompImage& mask, int32 xOff, int32 yOff,
     checkMask(mask);
     cArray<cRasterRect> rects;
     forEachRect(mask, rects);
-    cArray<uint32> acc;
-    acc.changeSize(mask.getWidth(), (uint32)0);
+    cTrapScratch scratch(mask.getWidth());
     for (uint32 i = 0; i < count; i++)
-        addTrapezoid(mask, rects, xOff, yOff, traps[i], acc);
+        addTrapezoid(mask, rects, xOff, yOff, traps[i], scratch);
 }
 
 namespace {
 
 void addTriangle(cRasterCompImage& mask, const cArray<cRasterRect>& rects, int32 xOff, int32 yOff,
-                 const cRasterFixedTriangle& tri, cArray<uint32>& acc)
+                 const cRasterFixedTriangle& tri, cTrapScratch& scratch)
 {
     cRasterFixedTrapezoid traps[2];
     const uint32 n = rasterTriangleToTrapezoids(tri, traps);
     for (uint32 k = 0; k < n; k++)
-        addTrapezoid(mask, rects, xOff, yOff, traps[k], acc);
+        addTrapezoid(mask, rects, xOff, yOff, traps[k], scratch);
 }
 
 } // namespace
@@ -332,10 +476,9 @@ void rasterAddTriangles(cRasterCompImage& mask, int32 xOff, int32 yOff,
     checkMask(mask);
     cArray<cRasterRect> rects;
     forEachRect(mask, rects);
-    cArray<uint32> acc;
-    acc.changeSize(mask.getWidth(), (uint32)0);
+    cTrapScratch scratch(mask.getWidth());
     for (uint32 i = 0; i < count; i++)
-        addTriangle(mask, rects, xOff, yOff, tris[i], acc);
+        addTriangle(mask, rects, xOff, yOff, tris[i], scratch);
 }
 
 void rasterAddTriStrip(cRasterCompImage& mask, int32 xOff, int32 yOff,
@@ -344,11 +487,10 @@ void rasterAddTriStrip(cRasterCompImage& mask, int32 xOff, int32 yOff,
     checkMask(mask);
     cArray<cRasterRect> rects;
     forEachRect(mask, rects);
-    cArray<uint32> acc;
-    acc.changeSize(mask.getWidth(), (uint32)0);
+    cTrapScratch scratch(mask.getWidth());
     for (uint32 i = 0; i + 2 < count; i++)
         addTriangle(mask, rects, xOff, yOff,
-                    cRasterFixedTriangle(points[i], points[i + 1], points[i + 2]), acc);
+                    cRasterFixedTriangle(points[i], points[i + 1], points[i + 2]), scratch);
 }
 
 void rasterAddTriFan(cRasterCompImage& mask, int32 xOff, int32 yOff,
@@ -357,11 +499,10 @@ void rasterAddTriFan(cRasterCompImage& mask, int32 xOff, int32 yOff,
     checkMask(mask);
     cArray<cRasterRect> rects;
     forEachRect(mask, rects);
-    cArray<uint32> acc;
-    acc.changeSize(mask.getWidth(), (uint32)0);
+    cTrapScratch scratch(mask.getWidth());
     for (uint32 i = 1; i + 1 < count; i++)
         addTriangle(mask, rects, xOff, yOff,
-                    cRasterFixedTriangle(points[0], points[i], points[i + 1]), acc);
+                    cRasterFixedTriangle(points[0], points[i], points[i + 1]), scratch);
 }
 
 void rasterCompositeTrapezoids(RasterPictOp op,

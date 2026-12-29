@@ -119,6 +119,7 @@ add_executable(vision_tests
     test_rasterGlyph.cpp
     test_rasterTransform.cpp
     test_rasterTrapezoid.cpp
+    test_rasterTrapezoidDiff.cpp
     test_rasterPalette.cpp
     test_fontBitmap.cpp
     test_fontLoader.cpp
