@@ -110,6 +110,12 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernels.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsSse2.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsAvx2.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterGlyph.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>

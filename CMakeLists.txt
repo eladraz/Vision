@@ -115,6 +115,50 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/font/fontDrawText.cpp
 )
 
+# The x86 row kernels (SSE2, AVX2): only with VISION_SIMD ON and an x86 target. A universal
+# macOS build counts as x86 only when every architecture of CMAKE_OSX_ARCHITECTURES is x86.
+set(VISION_X86_SIMD OFF)
+if(VISION_SIMD)
+	if(CMAKE_OSX_ARCHITECTURES)
+		set(VISION_TARGET_PROCESSORS "${CMAKE_OSX_ARCHITECTURES}")
+	elseif(CMAKE_SYSTEM_PROCESSOR)
+		set(VISION_TARGET_PROCESSORS "${CMAKE_SYSTEM_PROCESSOR}")
+	else()
+		set(VISION_TARGET_PROCESSORS "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}")
+	endif()
+	set(VISION_X86_SIMD ON)
+	foreach(processor IN LISTS VISION_TARGET_PROCESSORS)
+		if(NOT processor MATCHES "^(x86_64|AMD64|amd64|x64|X64|x86|X86|i[3-6]86)$")
+			set(VISION_X86_SIMD OFF)
+		endif()
+	endforeach()
+	if(NOT VISION_TARGET_PROCESSORS)
+		set(VISION_X86_SIMD OFF)
+	endif()
+endif()
+
+if(VISION_X86_SIMD)
+	list(APPEND VISION_LIB_FILES
+		Source/Vision/raster/rasterKernelsSse2.cpp
+		Source/Vision/raster/rasterKernelsAvx2.cpp
+	)
+	add_definitions(-DVISION_HAVE_SSE2_KERNELS)
+	add_definitions(-DVISION_HAVE_AVX2_KERNELS)
+	# Baseline flags for SSE2 on x86-64; 32-bit x86 needs them spelled out. AVX2 is only in
+	# this file: the table is chosen at run time from the CPU features.
+	if(MSVC)
+		if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+			set_source_files_properties(Source/Vision/raster/rasterKernelsSse2.cpp PROPERTIES COMPILE_OPTIONS "/arch:SSE2")
+		endif()
+		set_source_files_properties(Source/Vision/raster/rasterKernelsAvx2.cpp PROPERTIES COMPILE_OPTIONS "/arch:AVX2")
+	else()
+		if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+			set_source_files_properties(Source/Vision/raster/rasterKernelsSse2.cpp PROPERTIES COMPILE_OPTIONS "-msse2")
+		endif()
+		set_source_files_properties(Source/Vision/raster/rasterKernelsAvx2.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")
+	endif()
+endif()
+
 # Source/Vision/visionPrecompiled.cpp is not built: it only exists for the precompiled header.
 
 if(UNIX)

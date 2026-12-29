@@ -76,7 +76,7 @@
     <ClCompile>
       <Optimization>Disabled</Optimization>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <MinimalRebuild>true</MinimalRebuild>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
@@ -94,7 +94,7 @@
     <ClCompile>
       <Optimization>Disabled</Optimization>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;DEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <BasicRuntimeChecks>EnableFastChecks</BasicRuntimeChecks>
       <RuntimeLibrary>MultiThreadedDebug</RuntimeLibrary>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -113,7 +113,7 @@
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
       <OmitFramePointers>true</OmitFramePointers>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -134,7 +134,7 @@
       <InlineFunctionExpansion>OnlyExplicitInline</InlineFunctionExpansion>
       <OmitFramePointers>true</OmitFramePointers>
       <AdditionalIncludeDirectories>$(XSTL_PATH)\Include;$(VISION_PATH)\Include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;XSTL_UNICODE;UNICODE;_UNICODE;VISION_HAVE_SSE2_KERNELS;VISION_HAVE_AVX2_KERNELS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <StringPooling>true</StringPooling>
       <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
       <FunctionLevelLinking>true</FunctionLevelLinking>
@@ -172,6 +172,10 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterFill.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterComposite.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernels.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsSse2.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernelsAvx2.cpp">
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterGlyph.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterTrapezoid.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPalette.cpp" />

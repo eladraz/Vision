@@ -681,7 +681,135 @@ void testImageCase(RasterPictOp op, RasterCompFormat dstFormat, uint32 srcKind, 
 }
 
 ////////////////////////////////////////////////////////////////////////////
-// Dispatch
+// Edge rows: the shortcuts of the vector kernels (opaque, all-zero and alpha-0 pixels with
+// colour bits set, zero and full masks) in whole groups and in tails, against the combiner
+
+// A source pixel of a kind: 0 opaque, 1 zero, 2 alpha 0 with colour bits, 3 opaque and
+// transparent pixels alternating, 4 all ones.
+uint32 edgePixel(uint32 kind, uint32 i)
+{
+    switch (kind)
+    {
+    case 0: return 0xFF000000u | ((i * 37u) & 0x00FFFFFFu);
+    case 1: return 0;
+    case 2: return (i * 0x01010101u) & 0x00FFFFFFu;
+    case 3: return (i & 1) ? 0 : (0xFF000000u | (i * 91u));
+    default: return 0xFFFFFFFFu;
+    }
+}
+
+// A destination pixel of a kind: 0 zero, 1 all ones, 2 varied.
+uint32 edgeDst(uint32 kind, uint32 i)
+{
+    switch (kind)
+    {
+    case 0: return 0;
+    case 1: return 0xFFFFFFFFu;
+    default: return 0x80102030u + i * 0x01030507u;
+    }
+}
+
+void testEdgeRows(const cRasterKernels& t, cCounts& counts)
+{
+    const uint32 solids[] = { 0x00000000u, 0xFF000000u, 0x00FFFFFFu, 0xFFFFFFFFu, 0x40102030u, 0x80FF8040u };
+    const uint32 solidCount = sizeof(solids) / sizeof(solids[0]);
+    for (uint32 n = 0; n <= 17; n++)
+    {
+        for (uint32 sk = 0; sk < 5; sk++)
+        {
+            for (uint32 dk = 0; dk < 3; dk++)
+            {
+                cArray<uint32> src;
+                cArray<uint32> dst;
+                cArray<uint32> row;
+                cArray<uint32> want;
+                cArray<uint8> maskBytes;
+                src.changeSize(n);
+                dst.changeSize(n);
+                row.changeSize(n);
+                want.changeSize(n);
+                maskBytes.changeSize(n);
+                for (uint32 i = 0; i < n; i++)
+                {
+                    src[i] = edgePixel(sk, i);
+                    dst[i] = edgeDst(dk, i);
+                }
+
+                // composeRow for every operator, no mask.
+                for (uint32 op = 0; op < RASTER_PICT_OP_COUNT; op++)
+                {
+                    for (uint32 i = 0; i < n; i++)
+                    {
+                        row[i] = dst[i];
+                        want[i] = rasterCompositePixel((RasterPictOp)op, src[i], false, 0, false, dst[i]);
+                    }
+                    t.composeRow((RasterPictOp)op, row.getBuffer(), src.getBuffer(), NULL, false, n);
+                    for (uint32 i = 0; i < n; i++)
+                    {
+                        counts.pixels++;
+                        if (row[i] != want[i])
+                            counts.mismatches++;
+                    }
+                    counts.calls++;
+                }
+
+                // overRow.
+                for (uint32 i = 0; i < n; i++)
+                {
+                    row[i] = dst[i];
+                    want[i] = rasterCompositePixel(RASTER_PICT_OVER, src[i], false, 0, false, dst[i]);
+                }
+                t.overRow(row.getBuffer(), src.getBuffer(), n);
+                for (uint32 i = 0; i < n; i++)
+                {
+                    counts.pixels++;
+                    if (row[i] != want[i])
+                        counts.mismatches++;
+                }
+                counts.calls++;
+
+                // overSolidRow and overMaskSolidRow with mask bytes: zero, full, alternating, varied.
+                for (uint32 si = 0; si < solidCount; si++)
+                {
+                    const uint32 solid = solids[si];
+                    for (uint32 mk = 0; mk < 4; mk++)
+                    {
+                        for (uint32 i = 0; i < n; i++)
+                        {
+                            uint8 m = (mk == 0) ? 0 : (mk == 1) ? 255 : (mk == 2) ? (uint8)((i & 1) ? 255 : 0)
+                                                                              : (uint8)(i * 53u);
+                            maskBytes[i] = m;
+                            row[i] = dst[i];
+                            want[i] = rasterCompositePixel(RASTER_PICT_OVER, solid, true, (uint32)m << 24,
+                                                           false, dst[i]);
+                        }
+                        t.overMaskSolidRow(row.getBuffer(), solid, maskBytes.getBuffer(), n);
+                        for (uint32 i = 0; i < n; i++)
+                        {
+                            counts.pixels++;
+                            if (row[i] != want[i])
+                                counts.mismatches++;
+                        }
+                        counts.calls++;
+                    }
+                    for (uint32 i = 0; i < n; i++)
+                    {
+                        row[i] = dst[i];
+                        want[i] = rasterCompositePixel(RASTER_PICT_OVER, solid, false, 0, false, dst[i]);
+                    }
+                    t.overSolidRow(row.getBuffer(), solid, n);
+                    for (uint32 i = 0; i < n; i++)
+                    {
+                        counts.pixels++;
+                        if (row[i] != want[i])
+                            counts.mismatches++;
+                    }
+                    counts.calls++;
+                }
+            }
+        }
+    }
+}
 
 void testLevel(RasterSimdLevel level, cCounts& counts)
 {
@@ -689,6 +817,7 @@ void testLevel(RasterSimdLevel level, cCounts& counts)
     if (t == NULL)
         return;
     testKernelRows(*t, 1000 + (uint32)level, counts);
+    testEdgeRows(*t, counts);
 }
 
 } // namespace
