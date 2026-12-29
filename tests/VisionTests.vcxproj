@@ -181,6 +181,7 @@
     <ClCompile Include="test_rasterFill.cpp" />
     <ClCompile Include="test_rasterComposite.cpp" />
     <ClCompile Include="test_rasterPinned.cpp" />
+    <ClCompile Include="test_rasterKernels.cpp" />
     <ClCompile Include="test_rasterGlyph.cpp" />
     <ClCompile Include="test_rasterTransform.cpp" />
     <ClCompile Include="test_rasterTrapezoid.cpp" />

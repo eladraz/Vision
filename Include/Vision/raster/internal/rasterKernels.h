@@ -1,0 +1,153 @@
+/*
+ * Copyright (c) 2000-2026, Elad Raz. All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * Redistributions of source code must retain the above copyright notice,
+ * this list of conditions and the following disclaimer.
+ *
+ * Redistributions in binary form must reproduce the above copyright notice,
+ * this list of conditions and the following disclaimer in the documentation
+ * and/or other materials provided with the distribution.
+ *
+ * Neither the name of the copyright holder nor the names of its contributors
+ * may be used to endorse or promote products derived from this software
+ * without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE
+ */
+
+
+#ifndef __TBA_STL_VISION_RASTER_INTERNAL_RASTERKERNELS_H
+#define __TBA_STL_VISION_RASTER_INTERNAL_RASTERKERNELS_H
+
+/*
+ * rasterKernels.h
+ *
+ * Row kernels of the compositing engine (private to Vision). A kernel works on a
+ * row of n pixels in the 32 bit 0xAARRGGBB layout (the bytes B, G, R, A in memory
+ * on little endian, as A8R8G8B8). The arithmetic of every kernel is the Porter-Duff
+ * combiner of rasterCompositePixel(), pixel by pixel; the specialised kernels are
+ * the same arithmetic with the constants folded, and must give the same bits.
+ *
+ * Aliasing: a row is either identical to another row or does not overlap it.
+ * Partial overlap is not allowed. The caller guarantees it.
+ *
+ * Classes: cRasterKernels is the interface. cRasterKernelsScalar implements every
+ * method and is always present. A SIMD class derives from it, overrides what it
+ * accelerates and is local to its own file; its accessor (rasterKernelsSse2(),
+ * rasterKernelsAvx2(), rasterKernelsNeon()) is declared here when its macro is defined
+ * (VISION_HAVE_SSE2_KERNELS, VISION_HAVE_AVX2_KERNELS, VISION_HAVE_NEON_KERNELS) and
+ * not VISION_NO_SIMD.
+ * rasterKernels() returns the table chosen once for the process (see
+ * rasterKernels.cpp for the VISION_SIMD_LEVEL environment variable).
+ *
+ * Author: Elad Raz <e@eladraz.com>
+ */
+
+#include "xStl/types.h"
+#include "Vision/raster/rasterComposite.h"
+
+enum RasterSimdLevel
+{
+    RASTER_SIMD_SCALAR = 0,
+    RASTER_SIMD_SSE2   = 1,
+    RASTER_SIMD_AVX2   = 2,
+    RASTER_SIMD_NEON   = 3
+};
+
+// The row kernels of one SIMD level.
+class cRasterKernels
+{
+public:
+    virtual ~cRasterKernels();
+
+    // The level of these kernels.
+    virtual RasterSimdLevel level() const = 0;
+
+    // Porter-Duff operators (op < RASTER_PICT_OP_COUNT) over a row of n pixels:
+    // dst[i] = op(src[i], mask[i], dst[i]). mask may be NULL (no mask). With
+    // maskPerChannel the mask pixel's channels are the per-channel masks, else only
+    // its alpha byte is used. dst is read and written in place.
+    virtual void composeRow(RasterPictOp op, uint32* dst, const uint32* src, const uint32* mask,
+                            bool maskPerChannel, uint32 n) const = 0;
+
+    // OVER with a solid premultiplied source and no mask: dst[i] = solid OVER dst[i].
+    virtual void overSolidRow(uint32* dst, uint32 solid, uint32 n) const = 0;
+
+    // OVER with a source row and no mask: dst[i] = src[i] OVER dst[i].
+    virtual void overRow(uint32* dst, const uint32* src, uint32 n) const = 0;
+
+    // OVER with a solid premultiplied source and a unified mask given as one alpha
+    // byte per pixel: dst[i] = (solid * mask[i]) OVER dst[i].
+    virtual void overMaskSolidRow(uint32* dst, uint32 solid, const uint8* mask, uint32 n) const = 0;
+
+    // Store the constant value in every pixel of the row (SRC of a solid, CLEAR, fills).
+    virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const = 0;
+
+    // Copy n pixels with memmove semantics (overlap allowed, src and dst may be equal).
+    virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const = 0;
+};
+
+// The portable kernels: every method, without vector instructions. The SIMD classes
+// derive from it and override what they accelerate.
+class cRasterKernelsScalar : public cRasterKernels
+{
+public:
+    virtual ~cRasterKernelsScalar();
+
+    virtual RasterSimdLevel level() const override;
+    virtual void composeRow(RasterPictOp op, uint32* dst, const uint32* src, const uint32* mask,
+                            bool maskPerChannel, uint32 n) const override;
+    virtual void overSolidRow(uint32* dst, uint32 solid, uint32 n) const override;
+    virtual void overRow(uint32* dst, const uint32* src, uint32 n) const override;
+    virtual void overMaskSolidRow(uint32* dst, uint32 solid, const uint8* mask,
+                                  uint32 n) const override;
+    virtual void fillRow32(uint32* dst, uint32 value, uint32 n) const override;
+    virtual void copyRow32(uint32* dst, const uint32* src, uint32 n) const override;
+};
+
+// The scalar kernels (always available).
+const cRasterKernels& rasterKernelsScalar();
+
+#if defined(VISION_HAVE_SSE2_KERNELS) && !defined(VISION_NO_SIMD)
+const cRasterKernels& rasterKernelsSse2();
+#endif
+#if defined(VISION_HAVE_AVX2_KERNELS) && !defined(VISION_NO_SIMD)
+const cRasterKernels& rasterKernelsAvx2();
+#endif
+#if defined(VISION_HAVE_NEON_KERNELS) && !defined(VISION_NO_SIMD)
+const cRasterKernels& rasterKernelsNeon();
+#endif
+
+// The table selected for this process (computed on the first call).
+const cRasterKernels& rasterKernels();
+
+// The table of a level, or NULL when that level is not compiled in.
+const cRasterKernels* rasterKernelsTable(RasterSimdLevel level);
+
+// True when the level is compiled in and the host CPU supports it.
+bool rasterKernelsAvailable(RasterSimdLevel level);
+
+// Test hook: switches the table returned by rasterKernels(). False (and no change)
+// when the level is not available.
+bool rasterKernelsForce(RasterSimdLevel level);
+
+// The Porter-Duff combiner of one pixel (op < RASTER_PICT_OP_COUNT), the arithmetic
+// of composeRow(). s is the source, d the destination, hasMask/m the mask pixel.
+uint32 rasterKernelCombinePixel(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 m,
+                                bool maskPerChannel);
+
+#endif // __TBA_STL_VISION_RASTER_INTERNAL_RASTERKERNELS_H

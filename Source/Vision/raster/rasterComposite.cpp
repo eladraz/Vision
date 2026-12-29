@@ -34,18 +34,24 @@
  * rasterComposite.cpp
  *
  * Porter-Duff compositing. The formulas are those of
- * rasterComposite.h. The implementation is one pass per destination pixel:
+ * rasterComposite.h. The engine works on rows of each clip piece:
  *
- *  1. The source and the mask pixels are fetched for the destination pixel (the
- *     origin offsets and the repeat modes map the coordinates). A pixel outside
- *     a NONE-repeat image is 0x00000000.
- *  2. The destination pixel is read in its own format (an X8R8G8B8 alpha is 0xFF,
- *     an A8 colour is 0, an A1 pixel is 0x00 or 0xFF).
- *  3. combine() computes the four channels with the reference's integer macros. Its
- *     switch is written operator by operator, so it does not share code with the
- *     table of factors used by the tests.
- *  4. The result is written in the destination format. An A1 destination keeps
- *     bit (x & 7) of byte (x >> 3), set when the result alpha is >= 0x80.
+ *  1. The source and the mask rows are obtained as 0xAARRGGBB values: in place for a
+ *     plain A8R8G8B8 buffer whose pixels lie inside it, else sampled pixel by pixel
+ *     through sampleAt() (origin offsets, repeat modes, transforms, filters and
+ *     gradients). A solid source is a constant row.
+ *  2. The destination row is combined in place for an A8R8G8B8 buffer, else gathered
+ *     in its own format (an X8R8G8B8 alpha is 0xFF, an A1 pixel is 0x00 or 0xFF).
+ *  3. The row kernels of internal/rasterKernels.h (the table chosen at start-up)
+ *     combine the row with the reference's integer macros. The Porter-Duff operators
+ *     are the same arithmetic as rasterCompositePixel().
+ *  4. A gathered row is written back in the destination format. An A1 destination
+ *     keeps bit (x & 7) of byte (x >> 3), set when the result alpha is >= 0x80.
+ *
+ * The blend modes, and a source or mask that overlaps the destination other than at
+ * the same position, use the per-pixel loop (compositePixelwise), which visits the
+ * pixels in the reference order. A source or mask at the same position as the
+ * destination is read a row at a time before the row is written.
  *
  * The clip list is applied per rectangle: the operation rectangle is clipped by the
  * image bounds, then each clip rectangle is intersected with it.
@@ -55,6 +61,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterComposite.h"
+#include "Vision/raster/internal/rasterKernels.h"
 
 // The blend modes and gradients must round the same way everywhere (CMakeLists.txt
 // sets the matching option for the other compilers).
@@ -192,54 +199,14 @@ void writePixel(cRasterCompImage& dst, uint32 x, uint32 y, uint32 v)
 // The blend modes of combine() (defined after the Porter-Duff block).
 uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da);
 
-// One channel of the operator. sp = masked source channel, sa = masked source
-// alpha of this channel, dc = destination channel, da = destination alpha.
-uint32 combineChannel(RasterPictOp op, uint32 sp, uint32 sa, uint32 dc, uint32 da)
-{
-    switch (op)
-    {
-    case RASTER_PICT_CLEAR:
-        return 0;
-    case RASTER_PICT_SRC:
-        return sp;
-    case RASTER_PICT_DST:
-        return dc;
-    case RASTER_PICT_OVER:
-        return rasterAddUn8(sp, rasterMulUn8(dc, 255 - sa));
-    case RASTER_PICT_OVER_REVERSE:
-        return rasterAddUn8(rasterMulUn8(sp, 255 - da), dc);
-    case RASTER_PICT_IN:
-        return rasterMulUn8(sp, da);
-    case RASTER_PICT_IN_REVERSE:
-        return rasterMulUn8(dc, sa);
-    case RASTER_PICT_OUT:
-        return rasterMulUn8(sp, 255 - da);
-    case RASTER_PICT_OUT_REVERSE:
-        return rasterMulUn8(dc, 255 - sa);
-    case RASTER_PICT_ATOP:
-        return rasterAddUn8(rasterMulUn8(sp, da), rasterMulUn8(dc, 255 - sa));
-    case RASTER_PICT_ATOP_REVERSE:
-        return rasterAddUn8(rasterMulUn8(sp, 255 - da), rasterMulUn8(dc, sa));
-    case RASTER_PICT_XOR:
-        return rasterAddUn8(rasterMulUn8(sp, 255 - da), rasterMulUn8(dc, 255 - sa));
-    case RASTER_PICT_ADD:
-        return rasterAddUn8(sp, dc);
-    case RASTER_PICT_SATURATE:
-        {
-            uint32 free = 255 - da;
-            uint32 scaled = sp;
-            if (sa > free)
-                scaled = rasterMulUn8(sp, rasterDivUn8(free, sa));
-            return rasterAddUn8(scaled, dc);
-        }
-    }
-    return 0;
-}
-
 // The whole pixel: masks, then the four channels. 'mask' is the mask pixel (only
-// read when hasMask). perChannel selects a component-alpha mask.
+// read when hasMask). perChannel selects a component-alpha mask. The Porter-Duff
+// operators are computed by rasterKernelCombinePixel(), the arithmetic of the row
+// kernels; the blend modes are computed here.
 uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, bool perChannel)
 {
+    if (op < RASTER_PICT_BLEND_FIRST)
+        return rasterKernelCombinePixel(op, s, d, hasMask, mask, perChannel);
     uint32 sa0 = channelOf(s, 3);
     uint32 da = channelOf(d, 3);
     uint32 sp[4];
@@ -254,12 +221,7 @@ uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, b
         sa[c] = rasterMulUn8(sa0, mc);
         dc[c] = channelOf(d, c);
     }
-    if (op >= RASTER_PICT_BLEND_FIRST)
-        return combineBlend(op, sp, sa, dc, da);
-    uint32 result = 0;
-    for (uint32 c = 0; c < 4; c++)
-        result |= combineChannel(op, sp[c], sa[c], dc[c], da) << (8 * c);
-    return result;
+    return combineBlend(op, sp, sa, dc, da);
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -956,27 +918,12 @@ uint32 rasterCompositePixel(RasterPictOp op, uint32 s, bool hasMask, uint32 m,
     return combine(op, s, d, hasMask, m, maskPerChannel);
 }
 
-void rasterComposite(RasterPictOp op,
-                     const cRasterCompImage& src, int32 srcX, int32 srcY,
-                     const cRasterCompImage* mask, int32 maskX, int32 maskY,
-                     cRasterCompImage& dst, int32 dstX, int32 dstY,
-                     uint32 width, uint32 height)
+namespace {
+
+// The pieces to composite: the clip rectangles intersected with the operation, or the
+// operation itself when there is no clip.
+void computePieces(const cRasterCompImage& dst, const cRasterRect& area, cArray<cRasterRect>& pieces)
 {
-    if (!rasterPictOpSupported((uint32)op) || dst.isSolid())
-        XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
-
-    const bool hasMask = (mask != NULL);
-    const bool perChannel = hasMask && mask->isComponentAlpha() &&
-                            (mask->getFormat() == RASTER_COMP_A8R8G8B8);
-
-    // The operation rectangle, limited to the destination bounds.
-    cRasterRect area(dstX, dstY, dstX + (int32)width, dstY + (int32)height);
-    if (!area.intersect(cRasterRect(0, 0, (int32)dst.getWidth(), (int32)dst.getHeight())))
-        return;
-
-    // The pieces to composite: the clip rectangles intersected with the operation,
-    // or the operation itself when there is no clip.
-    cArray<cRasterRect> pieces;
     if (dst.hasClip())
     {
         const cArray<cRasterRect>& clip = dst.getClip();
@@ -991,7 +938,20 @@ void rasterComposite(RasterPictOp op,
     {
         pieces.append(area);
     }
+}
 
+// The per-pixel loop: every destination pixel is sampled, combined and stored in
+// order. It is the reference order of the engine, used for the blend modes and for a
+// source or mask that overlaps the destination in another way than the same position.
+void compositePixelwise(RasterPictOp op,
+                        const cRasterCompImage& src, int32 srcX, int32 srcY,
+                        const cRasterCompImage* mask, int32 maskX, int32 maskY,
+                        cRasterCompImage& dst, int32 dstX, int32 dstY,
+                        const cArray<cRasterRect>& pieces)
+{
+    const bool hasMask = (mask != NULL);
+    const bool perChannel = hasMask && mask->isComponentAlpha() &&
+                            (mask->getFormat() == RASTER_COMP_A8R8G8B8);
     for (uint32 k = 0; k < pieces.getSize(); k++)
     {
         const cRasterRect part = pieces[k];
@@ -1012,6 +972,280 @@ void rasterComposite(RasterPictOp op,
                 uint32 d = readImage(dst, (uint32)x, (uint32)y);
                 writePixel(dst, (uint32)x, (uint32)y,
                            combine(op, s, d, hasMask, m, perChannel));
+            }
+        }
+    }
+}
+
+// The memory extent of a buffer image, for the overlap test. False for a solid image
+// or an empty one.
+bool bufferExtent(const cRasterCompImage& img, const uint8*& lo, const uint8*& hi)
+{
+    if (img.isSolid() || (img.getBits() == NULL) || (img.getWidth() == 0) || (img.getHeight() == 0))
+        return false;
+    uint32 rowBytes = 0;
+    switch (img.getFormat())
+    {
+    case RASTER_COMP_A8R8G8B8:
+    case RASTER_COMP_X8R8G8B8:
+        rowBytes = 4 * img.getWidth();
+        break;
+    case RASTER_COMP_A8:
+        rowBytes = img.getWidth();
+        break;
+    case RASTER_COMP_A1:
+        rowBytes = (img.getWidth() + 7) / 8;
+        break;
+    }
+    int64 span = (int64)(img.getHeight() - 1) * img.getStride();
+    int64 low = (span < 0) ? span : 0;
+    int64 high = ((span > 0) ? span : 0) + rowBytes;
+    lo = img.getBits() + low;
+    hi = img.getBits() + high;
+    return true;
+}
+
+// How a source or mask relates to the destination memory. NONE: the memory does not
+// overlap. SAME: the image is the destination at the same position (same buffer,
+// format, stride and origin, plain sampling, the operation inside the image): a row
+// is read completely before it is written, which is the order of the per-pixel loop.
+// OTHER: any other overlap, which takes the per-pixel loop.
+enum cOverlapKind
+{
+    OVERLAP_NONE,
+    OVERLAP_SAME,
+    OVERLAP_OTHER
+};
+
+cOverlapKind classifyOverlap(const cRasterCompImage& img, int32 ix, int32 iy,
+                             const cRasterCompImage& dst, int32 dstX, int32 dstY,
+                             const cRasterRect& area)
+{
+    const uint8* alo = NULL;
+    const uint8* ahi = NULL;
+    const uint8* blo = NULL;
+    const uint8* bhi = NULL;
+    if (!bufferExtent(img, alo, ahi) || !bufferExtent(dst, blo, bhi))
+        return OVERLAP_NONE;
+    if (!((alo < bhi) && (blo < ahi)))
+        return OVERLAP_NONE;
+    if ((img.getBits() == dst.getBits()) && (img.getStride() == dst.getStride()) &&
+        (img.getFormat() == dst.getFormat()) && (ix == dstX) && (iy == dstY) &&
+        !img.hasTransform() && (img.getGradient() == RASTER_COMP_GRADIENT_NONE) &&
+        (img.getFilter() == RASTER_COMP_FILTER_NEAREST) &&
+        (area.left >= 0) && (area.top >= 0) &&
+        (area.right <= (int32)img.getWidth()) && (area.bottom <= (int32)img.getHeight()))
+    {
+        return OVERLAP_SAME;
+    }
+    return OVERLAP_OTHER;
+}
+
+bool hostLittleEndian()
+{
+    const uint32 one = 1;
+    return *(const uint8*)&one == 1;
+}
+
+bool aligned4(const uint8* p)
+{
+    return (((uint64)p) & 3) == 0;
+}
+
+// True when a sampled source (or mask) pixel is its stored value: a buffer of any
+// repeat mode that is plain (no transform, gradient or bilinear filter) at the
+// requested coordinates inside the image. 'alpha' selects an A8 image (one byte per
+// pixel) instead of an A8R8G8B8 one (dword per pixel).
+bool plainInside(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, bool alpha)
+{
+    if (img.isSolid() || (img.getBits() == NULL))
+        return false;
+    if (img.getFormat() != (alpha ? RASTER_COMP_A8 : RASTER_COMP_A8R8G8B8))
+        return false;
+    if (img.hasTransform() || (img.getGradient() != RASTER_COMP_GRADIENT_NONE) ||
+        (img.getFilter() == RASTER_COMP_FILTER_BILINEAR))
+        return false;
+    if ((sx < 0) || (sy < 0) || (sx + (int64)n > (int64)img.getWidth()) || (sy >= (int64)img.getHeight()))
+        return false;
+    return true;
+}
+
+// The row of an A8R8G8B8 buffer image in place, when it is plain and inside.
+bool directRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint32*& out)
+{
+    static const bool littleEndian = hostLittleEndian();
+    if (!littleEndian || !plainInside(img, sx, sy, n, false))
+        return false;
+    const uint8* p = img.getBits() + sy * (int64)img.getStride() + 4 * sx;
+    if (!aligned4(p))
+        return false;
+    out = (const uint32*)p;
+    return true;
+}
+
+// The alpha bytes of an A8 buffer image in place, when it is plain and inside.
+bool directAlphaRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint8*& out)
+{
+    if (!plainInside(img, sx, sy, n, true))
+        return false;
+    out = img.getBits() + sy * (int64)img.getStride() + sx;
+    return true;
+}
+
+// The n values sampleAt() gives at (sx + i, sy): in place when allowed and possible,
+// else sampled into tmp (which holds at least n values).
+const uint32* sampledRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n,
+                         bool allowDirect, cArray<uint32>& tmp)
+{
+    const uint32* direct = NULL;
+    if (allowDirect && directRow(img, sx, sy, n, direct))
+        return direct;
+    uint32* out = tmp.getBuffer();
+    for (uint32 i = 0; i < n; i++)
+        out[i] = sampleAt(img, sx + i, sy);
+    return out;
+}
+
+} // namespace
+
+void rasterComposite(RasterPictOp op,
+                     const cRasterCompImage& src, int32 srcX, int32 srcY,
+                     const cRasterCompImage* mask, int32 maskX, int32 maskY,
+                     cRasterCompImage& dst, int32 dstX, int32 dstY,
+                     uint32 width, uint32 height)
+{
+    if (!rasterPictOpSupported((uint32)op) || dst.isSolid())
+        XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
+
+    const bool hasMask = (mask != NULL);
+    const bool perChannel = hasMask && mask->isComponentAlpha() &&
+                            (mask->getFormat() == RASTER_COMP_A8R8G8B8);
+
+    // The operation rectangle, limited to the destination bounds.
+    cRasterRect area(dstX, dstY, dstX + (int32)width, dstY + (int32)height);
+    if (!area.intersect(cRasterRect(0, 0, (int32)dst.getWidth(), (int32)dst.getHeight())))
+        return;
+
+    cArray<cRasterRect> pieces;
+    computePieces(dst, area, pieces);
+
+    const cOverlapKind srcKind = classifyOverlap(src, srcX, srcY, dst, dstX, dstY, area);
+    const cOverlapKind maskKind = hasMask ? classifyOverlap(*mask, maskX, maskY, dst, dstX, dstY, area)
+                                          : OVERLAP_NONE;
+    if ((op >= RASTER_PICT_BLEND_FIRST) || (srcKind == OVERLAP_OTHER) || (maskKind == OVERLAP_OTHER))
+    {
+        compositePixelwise(op, src, srcX, srcY, mask, maskX, maskY, dst, dstX, dstY, pieces);
+        return;
+    }
+
+    // Row path: each row of each piece is composed by a kernel of the table.
+    const cRasterKernels& kernels = rasterKernels();
+    uint32 maxWidth = 0;
+    for (uint32 k = 0; k < pieces.getSize(); k++)
+    {
+        uint32 w = (uint32)(pieces[k].right - pieces[k].left);
+        if (w > maxWidth)
+            maxWidth = w;
+    }
+    cArray<uint32> srcBuf;
+    cArray<uint32> maskBuf;
+    cArray<uint32> dstBuf;
+    srcBuf.changeSize(maxWidth);
+    maskBuf.changeSize(maxWidth);
+    dstBuf.changeSize(maxWidth);
+
+    static const bool littleEndian = hostLittleEndian();
+    const bool dstFormatDirect = littleEndian && (dst.getFormat() == RASTER_COMP_A8R8G8B8);
+    const bool srcSolid = src.isSolid();
+    const uint32 solid = src.getSolid();
+
+    for (uint32 k = 0; k < pieces.getSize(); k++)
+    {
+        const cRasterRect part = pieces[k];
+        const uint32 w = (uint32)(part.right - part.left);
+        if (w == 0)
+            continue;
+        for (int32 y = part.top; y < part.bottom; y++)
+        {
+            const int64 sx = (int64)part.left - dstX + srcX;
+            const int64 sy = (int64)y - dstY + srcY;
+            const int64 mx = (int64)part.left - dstX + maskX;
+            const int64 my = (int64)y - dstY + maskY;
+
+            // The destination row: in place for A8R8G8B8, else gathered and scattered back.
+            uint8* dstBytes = dst.getBits() + (int64)y * dst.getStride() + 4 * (int64)part.left;
+            const bool dstInPlace = dstFormatDirect && aligned4(dstBytes);
+            uint32* d = NULL;
+            if (dstInPlace)
+            {
+                d = (uint32*)dstBytes;
+            }
+            else
+            {
+                d = dstBuf.getBuffer();
+                for (uint32 i = 0; i < w; i++)
+                    d[i] = readImage(dst, (uint32)part.left + i, (uint32)y);
+            }
+
+            // The mask: alpha bytes of an A8 image for a solid OVER, else a uint32 row.
+            const uint32* mrow = NULL;
+            const uint8* mbytes = NULL;
+            bool haveMaskBytes = false;
+            if (hasMask)
+            {
+                if (srcSolid && (op == RASTER_PICT_OVER) && !perChannel && (maskKind == OVERLAP_NONE) &&
+                    directAlphaRow(*mask, mx, my, w, mbytes))
+                {
+                    haveMaskBytes = true;
+                }
+                else
+                {
+                    mrow = sampledRow(*mask, mx, my, w, maskKind == OVERLAP_NONE, maskBuf);
+                }
+            }
+
+            if (srcSolid)
+            {
+                if (!hasMask && (op == RASTER_PICT_OVER))
+                {
+                    kernels.overSolidRow(d, solid, w);
+                }
+                else if (!hasMask && (op == RASTER_PICT_SRC))
+                {
+                    // The SRC value does not depend on the destination.
+                    kernels.fillRow32(d, rasterKernelCombinePixel(op, solid, 0, false, 0, false), w);
+                }
+                else if (!hasMask && (op == RASTER_PICT_CLEAR))
+                {
+                    kernels.fillRow32(d, 0, w);
+                }
+                else if (haveMaskBytes)
+                {
+                    kernels.overMaskSolidRow(d, solid, mbytes, w);
+                }
+                else
+                {
+                    uint32* s = srcBuf.getBuffer();
+                    for (uint32 i = 0; i < w; i++)
+                        s[i] = solid;
+                    kernels.composeRow(op, d, s, mrow, perChannel, w);
+                }
+            }
+            else
+            {
+                const uint32* srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf);
+                if (!hasMask && (op == RASTER_PICT_OVER))
+                    kernels.overRow(d, srow, w);
+                else if (!hasMask && (op == RASTER_PICT_SRC))
+                    kernels.copyRow32(d, srow, w);
+                else
+                    kernels.composeRow(op, d, srow, mrow, perChannel, w);
+            }
+
+            if (!dstInPlace)
+            {
+                for (uint32 i = 0; i < w; i++)
+                    writePixel(dst, (uint32)part.left + i, (uint32)y, d[i]);
             }
         }
     }

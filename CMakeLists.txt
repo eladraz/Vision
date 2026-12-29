@@ -72,6 +72,7 @@ get_filename_component(XSTL_PATH "${XSTL_PATH}" ABSOLUTE)
 
 option(XSTL_BUILD_FROM_SOURCE "Build xStl from XSTL_PATH when its prebuilt library is missing" OFF)
 option(VISION_BUILD_SHARED "Also build the shared library Visioncm (not available on Windows)" ON)
+option(VISION_SIMD "Build the SIMD row kernels of the raster engine (OFF: scalar kernels only)" ON)
 
 list(APPEND VISION_LIB_FILES
 	Source/Vision/ImageUtils.cpp
@@ -97,6 +98,7 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterCodecRle.cpp
 	Source/Vision/raster/rasterFill.cpp
 	Source/Vision/raster/rasterComposite.cpp
+	Source/Vision/raster/rasterKernels.cpp
 	Source/Vision/raster/rasterGlyph.cpp
 	Source/Vision/raster/rasterTrapezoid.cpp
 	Source/Vision/raster/rasterPalette.cpp
@@ -126,6 +128,9 @@ endif()
 
 add_definitions(-DXSTL_UNICODE)
 add_definitions(-D_UNICODE)
+if(NOT VISION_SIMD)
+	add_definitions(-DVISION_NO_SIMD)
+endif()
 
 include_directories(${XSTL_PATH}/Include)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/Include)

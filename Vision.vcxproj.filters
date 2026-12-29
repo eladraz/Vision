@@ -107,6 +107,9 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterComposite.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterKernels.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterGlyph.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
@@ -217,6 +220,9 @@
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterComposite.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterKernels.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterGlyph.h">

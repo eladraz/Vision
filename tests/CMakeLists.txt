@@ -59,6 +59,10 @@ get_filename_component(XSTL_PATH "${XSTL_PATH}" ABSOLUTE)
 
 add_definitions(-DXSTL_UNICODE)
 add_definitions(-D_UNICODE)
+option(VISION_SIMD "Test the SIMD row kernels (OFF must match the library option)" ON)
+if(NOT VISION_SIMD)
+    add_definitions(-DVISION_NO_SIMD)
+endif()
 if(UNIX)
     add_definitions(-DLINUX)
 endif()
@@ -108,6 +112,7 @@ add_executable(vision_tests
     test_rasterFill.cpp
     test_rasterComposite.cpp
     test_rasterPinned.cpp
+    test_rasterKernels.cpp
     test_rasterGlyph.cpp
     test_rasterTransform.cpp
     test_rasterTrapezoid.cpp
