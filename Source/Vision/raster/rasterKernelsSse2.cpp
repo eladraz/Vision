@@ -88,6 +88,14 @@ public:
     virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override;
     virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override;
     virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override;
+    virtual uint32 findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                bool wantEqual) const override;
+    virtual uint32 findRunStartLeft32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                      bool wantEqual) const override;
+    virtual uint32 findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                               bool wantEqual) const override;
+    virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                     bool wantEqual) const override;
 };
 
 typedef __m128i cVec;
@@ -575,6 +583,123 @@ void cRasterKernelsSse2::packA1Row(uint8* bits, uint32 bit0, const uint32* src, 
         else
             bits[b >> 3] &= (uint8)~bit;
     }
+}
+
+// Run scans (see cRasterKernels). 'stop' holds one bit per lane: set when the lane stops.
+// movemask gives the lanes that match; the stop bits are the complement when wantEqual.
+inline uint32 stopBits(uint32 matchBits, uint32 laneMask, bool wantEqual)
+{
+    return wantEqual ? (~matchBits & laneMask) : matchBits;
+}
+
+// Index of the lowest set bit (x != 0)
+inline uint32 lowestSetBit(uint32 x)
+{
+    uint32 k = 0;
+    while ((x & 1) == 0)
+    {
+        x >>= 1;
+        k++;
+    }
+    return k;
+}
+
+// Index of the highest set bit (x != 0)
+inline uint32 highestSetBit(uint32 x)
+{
+    uint32 k = 31;
+    while (((x >> k) & 1) == 0)
+        k--;
+    return k;
+}
+
+uint32 cRasterKernelsSse2::findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                        bool wantEqual) const
+{
+    const cVec vm = _mm_set1_epi32((int)mask);
+    const cVec vt = _mm_set1_epi32((int)target);
+    uint32 i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        cVec eq = _mm_cmpeq_epi32(_mm_and_si128(loadPixels(row + i), vm), vt);
+        uint32 stop = stopBits((uint32)_mm_movemask_ps(_mm_castsi128_ps(eq)), 0xF, wantEqual);
+        if (stop != 0)
+            return i + lowestSetBit(stop);
+    }
+    for (; i < n; i++)
+    {
+        if ((((row[i] & mask) == target) != wantEqual))
+            return i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsSse2::findRunStartLeft32(const uint32* row, uint32 n, uint32 target,
+                                              uint32 mask, bool wantEqual) const
+{
+    const cVec vm = _mm_set1_epi32((int)mask);
+    const cVec vt = _mm_set1_epi32((int)target);
+    // Elements [end, n) are known to match
+    uint32 end = n;
+    for (; end >= 4; end -= 4)
+    {
+        uint32 s = end - 4;
+        cVec eq = _mm_cmpeq_epi32(_mm_and_si128(loadPixels(row + s), vm), vt);
+        uint32 stop = stopBits((uint32)_mm_movemask_ps(_mm_castsi128_ps(eq)), 0xF, wantEqual);
+        if (stop != 0)
+            return n - (s + highestSetBit(stop) + 1);
+    }
+    for (uint32 i = end; i > 0; i--)
+    {
+        if ((((row[i - 1] & mask) == target) != wantEqual))
+            return n - i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsSse2::findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                       bool wantEqual) const
+{
+    const cVec vm = _mm_set1_epi8((char)mask);
+    const cVec vt = _mm_set1_epi8((char)target);
+    uint32 i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        cVec v = _mm_loadu_si128((const cVec*)(row + i));
+        cVec eq = _mm_cmpeq_epi8(_mm_and_si128(v, vm), vt);
+        uint32 stop = stopBits((uint32)_mm_movemask_epi8(eq), 0xFFFF, wantEqual);
+        if (stop != 0)
+            return i + lowestSetBit(stop);
+    }
+    for (; i < n; i++)
+    {
+        if ((((row[i] & mask) == target) != wantEqual))
+            return i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsSse2::findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                             bool wantEqual) const
+{
+    const cVec vm = _mm_set1_epi8((char)mask);
+    const cVec vt = _mm_set1_epi8((char)target);
+    uint32 end = n;
+    for (; end >= 16; end -= 16)
+    {
+        uint32 s = end - 16;
+        cVec v = _mm_loadu_si128((const cVec*)(row + s));
+        cVec eq = _mm_cmpeq_epi8(_mm_and_si128(v, vm), vt);
+        uint32 stop = stopBits((uint32)_mm_movemask_epi8(eq), 0xFFFF, wantEqual);
+        if (stop != 0)
+            return n - (s + highestSetBit(stop) + 1);
+    }
+    for (uint32 i = end; i > 0; i--)
+    {
+        if ((((row[i - 1] & mask) == target) != wantEqual))
+            return n - i;
+    }
+    return n;
 }
 
 } // namespace

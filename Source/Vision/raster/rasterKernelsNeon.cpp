@@ -113,6 +113,14 @@ public:
     {
         rasterKernelsNeonPackA1Row(bits, bit0, src, n);
     }
+    virtual uint32 findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                bool wantEqual) const override;
+    virtual uint32 findRunStartLeft32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                      bool wantEqual) const override;
+    virtual uint32 findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                               bool wantEqual) const override;
+    virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                     bool wantEqual) const override;
 };
 
 // The mask kinds of the composite kernels.
@@ -371,6 +379,135 @@ void cRasterKernelsNeon::copyRow32(uint32* dst, const uint32* src, uint32 n) con
         if (k > 0)
             cRasterKernelsScalar::copyRow32(dst, src, k);
     }
+}
+
+// Run scans (see cRasterKernels). NEON has no movemask: vmaxvq tests whether any lane
+// stops (the early exit), and the lanes of that vector are then searched in order.
+// 'stop' lanes are all ones when they stop, zero when they do not.
+inline uint32x4_t stopLanes32(uint32x4_t v, uint32x4_t vm, uint32x4_t vt, bool wantEqual)
+{
+    uint32x4_t eq = vceqq_u32(vandq_u32(v, vm), vt);
+    return wantEqual ? vmvnq_u32(eq) : eq;
+}
+
+inline uint8x16_t stopLanes8(uint8x16_t v, uint8x16_t vm, uint8x16_t vt, bool wantEqual)
+{
+    uint8x16_t eq = vceqq_u8(vandq_u8(v, vm), vt);
+    return wantEqual ? vmvnq_u8(eq) : eq;
+}
+
+uint32 cRasterKernelsNeon::findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                        bool wantEqual) const
+{
+    const uint32x4_t vm = vdupq_n_u32(mask);
+    const uint32x4_t vt = vdupq_n_u32(target);
+    uint32 i = 0;
+    for (; i + 4 <= n; i += 4)
+    {
+        uint32x4_t stop = stopLanes32(vld1q_u32(row + i), vm, vt, wantEqual);
+        if (vmaxvq_u32(stop) != 0)
+        {
+            uint32 lanes[4];
+            vst1q_u32(lanes, stop);
+            for (uint32 k = 0; k < 4; k++)
+            {
+                if (lanes[k] != 0)
+                    return i + k;
+            }
+        }
+    }
+    for (; i < n; i++)
+    {
+        if ((((row[i] & mask) == target) != wantEqual))
+            return i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsNeon::findRunStartLeft32(const uint32* row, uint32 n, uint32 target,
+                                              uint32 mask, bool wantEqual) const
+{
+    const uint32x4_t vm = vdupq_n_u32(mask);
+    const uint32x4_t vt = vdupq_n_u32(target);
+    uint32 end = n;
+    for (; end >= 4; end -= 4)
+    {
+        uint32 s = end - 4;
+        uint32x4_t stop = stopLanes32(vld1q_u32(row + s), vm, vt, wantEqual);
+        if (vmaxvq_u32(stop) != 0)
+        {
+            uint32 lanes[4];
+            vst1q_u32(lanes, stop);
+            for (uint32 k = 4; k > 0; k--)
+            {
+                if (lanes[k - 1] != 0)
+                    return n - (s + k);
+            }
+        }
+    }
+    for (uint32 i = end; i > 0; i--)
+    {
+        if ((((row[i - 1] & mask) == target) != wantEqual))
+            return n - i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsNeon::findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                       bool wantEqual) const
+{
+    const uint8x16_t vm = vdupq_n_u8((uint8)mask);
+    const uint8x16_t vt = vdupq_n_u8((uint8)target);
+    uint32 i = 0;
+    for (; i + 16 <= n; i += 16)
+    {
+        uint8x16_t stop = stopLanes8(vld1q_u8(row + i), vm, vt, wantEqual);
+        if (vmaxvq_u8(stop) != 0)
+        {
+            uint8 lanes[16];
+            vst1q_u8(lanes, stop);
+            for (uint32 k = 0; k < 16; k++)
+            {
+                if (lanes[k] != 0)
+                    return i + k;
+            }
+        }
+    }
+    for (; i < n; i++)
+    {
+        if ((((row[i] & mask) == target) != wantEqual))
+            return i;
+    }
+    return n;
+}
+
+uint32 cRasterKernelsNeon::findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                             bool wantEqual) const
+{
+    const uint8x16_t vm = vdupq_n_u8((uint8)mask);
+    const uint8x16_t vt = vdupq_n_u8((uint8)target);
+    uint32 end = n;
+    for (; end >= 16; end -= 16)
+    {
+        uint32 s = end - 16;
+        uint8x16_t stop = stopLanes8(vld1q_u8(row + s), vm, vt, wantEqual);
+        if (vmaxvq_u8(stop) != 0)
+        {
+            uint8 lanes[16];
+            vst1q_u8(lanes, stop);
+            for (uint32 k = 16; k > 0; k--)
+            {
+                if (lanes[k - 1] != 0)
+                    return n - (s + k);
+            }
+        }
+    }
+    for (uint32 i = end; i > 0; i--)
+    {
+        if ((((row[i - 1] & mask) == target) != wantEqual))
+            return n - i;
+    }
+    return n;
 }
 
 } // namespace

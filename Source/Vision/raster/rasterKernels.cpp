@@ -124,6 +124,30 @@ inline uint32 overMasked(uint32 s, uint32 mc, uint32 d)
     return result;
 }
 
+// A flood fill run scan stops at a pixel for which ((v & mask) == target) != wantEqual.
+inline bool runStops(uint32 v, uint32 target, uint32 mask, bool wantEqual)
+{
+    return (((v & mask) == target) != wantEqual);
+}
+
+template <class T>
+uint32 scalarFindRunEnd(const T* row, uint32 n, uint32 target, uint32 mask, bool wantEqual)
+{
+    uint32 i = 0;
+    while ((i < n) && !runStops(row[i], target, mask, wantEqual))
+        i++;
+    return i;
+}
+
+template <class T>
+uint32 scalarFindRunStartLeft(const T* row, uint32 n, uint32 target, uint32 mask, bool wantEqual)
+{
+    uint32 k = 0;
+    while ((k < n) && !runStops(row[n - 1 - k], target, mask, wantEqual))
+        k++;
+    return k;
+}
+
 // Whether the level is compiled in and the CPU runs it.
 bool supportedByCpu(RasterSimdLevel level)
 {
@@ -345,6 +369,30 @@ void cRasterKernelsScalar::packA1Row(uint8* bits, uint32 bit0, const uint32* src
         else
             bits[b >> 3] &= (uint8)~bit;
     }
+}
+
+uint32 cRasterKernelsScalar::findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                          bool wantEqual) const
+{
+    return scalarFindRunEnd(row, n, target, mask, wantEqual);
+}
+
+uint32 cRasterKernelsScalar::findRunStartLeft32(const uint32* row, uint32 n, uint32 target,
+                                                uint32 mask, bool wantEqual) const
+{
+    return scalarFindRunStartLeft(row, n, target, mask, wantEqual);
+}
+
+uint32 cRasterKernelsScalar::findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                         bool wantEqual) const
+{
+    return scalarFindRunEnd(row, n, target, mask, wantEqual);
+}
+
+uint32 cRasterKernelsScalar::findRunStartLeft8(const uint8* row, uint32 n, uint32 target,
+                                               uint32 mask, bool wantEqual) const
+{
+    return scalarFindRunStartLeft(row, n, target, mask, wantEqual);
 }
 
 const cRasterKernels& rasterKernelsScalar()

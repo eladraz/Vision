@@ -124,6 +124,20 @@ public:
     // bytes are not written.
     virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const = 0;
     virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const = 0;
+    // Run scans of the flood fill (rasterFill.cpp). A pixel stops the scan when
+    // ((v & mask) == target) != wantEqual. findRunEnd returns the index of the first
+    // stopping element in [0, n), or n. findRunStartLeft returns how many elements,
+    // counted from the end of the row backwards, come before the first stopping one
+    // (0 .. n). The 8 bit variants read bytes and require mask <= 0xFF and
+    // target <= 0xFF. Reads stay inside the n elements.
+    virtual uint32 findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                bool wantEqual) const = 0;
+    virtual uint32 findRunStartLeft32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                      bool wantEqual) const = 0;
+    virtual uint32 findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                               bool wantEqual) const = 0;
+    virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                     bool wantEqual) const = 0;
 };
 
 // The portable kernels: every method, without vector instructions. The SIMD classes
@@ -152,6 +166,14 @@ public:
     virtual void packA8Row(uint8* a8, const uint32* src, uint32 n) const override;
     virtual void expandA1Row(uint32* dst, const uint8* bits, uint32 bit0, uint32 n) const override;
     virtual void packA1Row(uint8* bits, uint32 bit0, const uint32* src, uint32 n) const override;
+    virtual uint32 findRunEnd32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                bool wantEqual) const override;
+    virtual uint32 findRunStartLeft32(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                                      bool wantEqual) const override;
+    virtual uint32 findRunEnd8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                               bool wantEqual) const override;
+    virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                                     bool wantEqual) const override;
 };
 
 // The scalar kernels (always available).

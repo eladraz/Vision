@@ -1088,6 +1088,165 @@ void testMaskRows(const cRasterKernels& t, uint32 seed, cCounts& counts)
     }
 }
 
+////////////////////////////////////////////////////////////////////////////
+// Flood fill run scans
+
+// The two run scans of one element type
+template <class T>
+class cRunScans
+{
+public:
+    virtual ~cRunScans() {}
+    virtual uint32 findEnd(const T* row, uint32 n, uint32 target, uint32 mask,
+                           bool wantEqual) const = 0;
+    virtual uint32 findLeft(const T* row, uint32 n, uint32 target, uint32 mask,
+                            bool wantEqual) const = 0;
+};
+
+class cRunScans32 : public cRunScans<uint32>
+{
+public:
+    explicit cRunScans32(const cRasterKernels& kernels) : m_kernels(kernels) {}
+
+    virtual uint32 findEnd(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                           bool wantEqual) const override
+    {
+        return m_kernels.findRunEnd32(row, n, target, mask, wantEqual);
+    }
+
+    virtual uint32 findLeft(const uint32* row, uint32 n, uint32 target, uint32 mask,
+                            bool wantEqual) const override
+    {
+        return m_kernels.findRunStartLeft32(row, n, target, mask, wantEqual);
+    }
+
+private:
+    const cRasterKernels& m_kernels;
+};
+
+class cRunScans8 : public cRunScans<uint8>
+{
+public:
+    explicit cRunScans8(const cRasterKernels& kernels) : m_kernels(kernels) {}
+
+    virtual uint32 findEnd(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                           bool wantEqual) const override
+    {
+        return m_kernels.findRunEnd8(row, n, target, mask, wantEqual);
+    }
+
+    virtual uint32 findLeft(const uint8* row, uint32 n, uint32 target, uint32 mask,
+                            bool wantEqual) const override
+    {
+        return m_kernels.findRunStartLeft8(row, n, target, mask, wantEqual);
+    }
+
+private:
+    const cRasterKernels& m_kernels;
+};
+
+const uint32 MASKS32[] = { 0xFFFFFFFFu, 0x00FFFFFFu, 0x0000FF00u, 0x00000001u, 0x00000000u };
+const uint32 MASKS8[] = { 0xFFu, 0x0Fu, 0x01u, 0x80u, 0x00u };
+
+// The rule of a run scan: a pixel stops when ((v & mask) == target) != wantEqual
+template <class T>
+bool refStops(T v, uint32 target, uint32 mask, bool wantEqual)
+{
+    return ((((uint32)v & mask) == target) != wantEqual);
+}
+
+// The number of the elements that go before the first stop, counted from the end
+template <class T>
+uint32 refFindLeft(const T* row, uint32 n, uint32 target, uint32 mask, bool wantEqual)
+{
+    uint32 k = 0;
+    while ((k < n) && !refStops(row[n - 1 - k], target, mask, wantEqual))
+        k++;
+    return k;
+}
+
+template <class T>
+uint32 refFindEnd(const T* row, uint32 n, uint32 target, uint32 mask, bool wantEqual)
+{
+    uint32 i = 0;
+    while ((i < n) && !refStops(row[i], target, mask, wantEqual))
+        i++;
+    return i;
+}
+
+// A value that stops the scan, for the guard elements around the row. Stops are placed on
+// both sides, so a scan that reads past the row returns a wrong index.
+template <class T>
+T stoppingValue(cRandom& rnd, uint32 target, uint32 mask, bool wantEqual)
+{
+    for (uint32 k = 0; k < 256; k++)
+    {
+        T v = (T)rnd.next();
+        if (refStops(v, target, mask, wantEqual))
+            return v;
+    }
+    return (T)0;
+}
+
+// Every row width and start offset, both wantEqual values, every mask and target, and the
+// rows with one run of matching elements at every place and length (every pair a <= b for
+// the widths up to 17, a sample above). The rows are stored with stopping guards around.
+template <class T>
+void testRunScanRows(const cRunScans<T>& f, const uint32* masks, uint32 maskCount,
+                     uint32 seed, cCounts& counts)
+{
+    cRandom rnd(seed);
+    for (uint32 w = 0; w < ROW_WIDTH_COUNT; w++)
+    {
+        uint32 n = ROW_WIDTHS[w];
+        for (uint32 start = 0; start < 4; start++)
+        {
+            uint32 pos = ROW_PAD + start;
+            for (uint32 wantEq = 0; wantEq < 2; wantEq++)
+            {
+                bool wantEqual = (wantEq != 0);
+                for (uint32 ms = 0; ms < maskCount; ms++)
+                {
+                    uint32 mask = masks[ms];
+                    uint32 target = rnd.next() & mask;
+                    uint32 lowest = mask & (0u - mask);
+                    T guard = stoppingValue<T>(rnd, target, mask, wantEqual);
+                    for (uint32 a = 0; a <= n; a++)
+                    {
+                        for (uint32 b = a; b <= n; b++)
+                        {
+                            if ((n > 17) && (rnd.below(16) != 0))
+                                continue;
+                            cArray<T> store;
+                            store.changeSize(pos + n + ROW_PAD);
+                            for (uint32 i = 0; i < store.getSize(); i++)
+                                store[i] = guard;
+                            for (uint32 i = 0; i < n; i++)
+                            {
+                                uint32 v = rnd.next();
+                                if ((i >= a) && (i < b))
+                                    v = (v & ~mask) | target;
+                                else if (((v & mask) == target) && (lowest != 0))
+                                    v ^= lowest;
+                                store[pos + i] = (T)v;
+                            }
+                            const T* row = store.getBuffer() + pos;
+                            uint32 wantEnd = refFindEnd(row, n, target, mask, wantEqual);
+                            uint32 wantLeft = refFindLeft(row, n, target, mask, wantEqual);
+                            if (f.findEnd(row, n, target, mask, wantEqual) != wantEnd)
+                                counts.mismatches++;
+                            if (f.findLeft(row, n, target, mask, wantEqual) != wantLeft)
+                                counts.mismatches++;
+                            counts.calls += 2;
+                            counts.pixels += n;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 void testLevel(RasterSimdLevel level, cCounts& counts)
 {
     const cRasterKernels* t = availableTable(level);
@@ -1098,6 +1257,12 @@ void testLevel(RasterSimdLevel level, cCounts& counts)
     testRopRows(*t, 2000 + (uint32)level, counts);
     testGatherRows(*t, 3000 + (uint32)level, counts);
     testMaskRows(*t, 4000 + (uint32)level, counts);
+    cRunScans32 scans32(*t);
+    testRunScanRows(scans32, MASKS32, sizeof(MASKS32) / sizeof(MASKS32[0]),
+                    6000 + (uint32)level, counts);
+    cRunScans8 scans8(*t);
+    testRunScanRows(scans8, MASKS8, sizeof(MASKS8) / sizeof(MASKS8[0]),
+                    7000 + (uint32)level, counts);
 }
 
 } // namespace

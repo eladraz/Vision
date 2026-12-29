@@ -59,8 +59,8 @@
  * policies (cPixel1 .. cPixel32, cPixelGeneric): the whole fill is a template on
  * the policy, so the format is decided once per call and the loops read the row
  * directly. The run scans are free function templates (findRunEnd,
- * findRunStartLeft) in one place: a SIMD version of the 32 bit case can replace
- * them without touching the span logic.
+ * findRunStartLeft) in one place. The 8 bit and 32 bit policies run the same scans
+ * through the kernel table (findRunEnd8 and friends, see rasterKernels.h).
  *
  * Working memory: one bit grid over the bounding box of the clip, one bit per
  * pixel, rows padded to whole 32 bit words. A 4000 x 4000 fill uses 2 MB.
@@ -70,6 +70,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterInternal.h"
+#include "Vision/raster/internal/rasterKernels.h"
 #include "Vision/raster/rasterFill.h"
 
 namespace {
@@ -291,8 +292,7 @@ struct cPixelGeneric
  * wantEqual. The scans return the first pixel that does not match (findRunEnd,
  * searching from x up to limit) or the smallest start of the matching run that
  * ends at end (findRunStartLeft, searching down to lo). A scan that finds no
- * such pixel returns the limit. A SIMD version of the 32 bit case replaces these
- * two functions.
+ * such pixel returns the limit. The kernel overloads below give the same results.
  */
 
 // The first x in [x, limit) that does not match, or limit
@@ -321,6 +321,64 @@ int32 findRunStartLeft(const Px& px, const uint8* row, int32 lo, int32 end,
         x--;
     }
     return x;
+}
+
+// The 8 bit (palette) and 32 bit policies run their scans through the kernel table. A
+// 32 bit pixel is read as a native uint32, which is the cPixel32 value on a little endian
+// host only; the 8 bit kernels need the masks in one byte. Otherwise the templates above
+// (the reference) run.
+bool littleEndianHost()
+{
+    const uint32 one = 1;
+    return *(const uint8*)&one == 1;
+}
+
+int32 findRunEnd(const cPixel8& px, const uint8* row, int32 x, int32 limit, uint32 target,
+                 uint32 mask, bool wantEqual)
+{
+    if (limit <= x)
+        return x;
+    if ((target > 0xFF) || (mask > 0xFF))
+        return findRunEnd<cPixel8>(px, row, x, limit, target, mask, wantEqual);
+    return x + (int32)rasterKernels().findRunEnd8(row + x, (uint32)(limit - x), target, mask,
+                                                  wantEqual);
+}
+
+int32 findRunEnd(const cPixel32& px, const uint8* row, int32 x, int32 limit, uint32 target,
+                 uint32 mask, bool wantEqual)
+{
+    if (limit <= x)
+        return x;
+    if (!littleEndianHost())
+        return findRunEnd<cPixel32>(px, row, x, limit, target, mask, wantEqual);
+    const uint32* words = (const uint32*)row;
+    return x + (int32)rasterKernels().findRunEnd32(words + x, (uint32)(limit - x), target, mask,
+                                                   wantEqual);
+}
+
+int32 findRunStartLeft(const cPixel8& px, const uint8* row, int32 lo, int32 end, uint32 target,
+                       uint32 mask, bool wantEqual)
+{
+    if (lo >= end)
+        return end;
+    if ((target > 0xFF) || (mask > 0xFF))
+        return findRunStartLeft<cPixel8>(px, row, lo, end, target, mask, wantEqual);
+    uint32 k = rasterKernels().findRunStartLeft8(row + lo, (uint32)(end - lo), target, mask,
+                                                 wantEqual);
+    return end - (int32)k;
+}
+
+int32 findRunStartLeft(const cPixel32& px, const uint8* row, int32 lo, int32 end, uint32 target,
+                       uint32 mask, bool wantEqual)
+{
+    if (lo >= end)
+        return end;
+    if (!littleEndianHost())
+        return findRunStartLeft<cPixel32>(px, row, lo, end, target, mask, wantEqual);
+    const uint32* words = (const uint32*)row;
+    uint32 k = rasterKernels().findRunStartLeft32(words + lo, (uint32)(end - lo), target, mask,
+                                                  wantEqual);
+    return end - (int32)k;
 }
 
 // The state of one fill call over the bounding box of the clip
