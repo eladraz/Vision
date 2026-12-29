@@ -62,6 +62,7 @@
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/internal/rasterKernels.h"
+#include "Vision/raster/internal/rasterGradient.h"
 
 // The blend modes and gradients must round the same way everywhere (CMakeLists.txt
 // sets the matching option for the other compilers).
@@ -443,7 +444,7 @@ int64 floorDiv(int64 a, int64 b)
     return q;
 }
 
-// Square root by Newton iteration in double (v >= 0).
+// Square root by Newton iteration in double (v >= 0), used by the soft light blend.
 double sqrtD(double v)
 {
     if (v <= 0.0)
@@ -452,41 +453,6 @@ double sqrtD(double v)
     for (int i = 0; i < 80; i++)
         x = 0.5 * (x + v / x);
     return x;
-}
-
-// atan2(y, x) in radians, by reduction to atan(r) with r in [0, 1], then a series.
-double atan2D(double y, double x)
-{
-    const double PI = 3.14159265358979323846;
-    double p = (y < 0) ? -y : y;
-    double q = (x < 0) ? -x : x;
-    if ((p == 0.0) && (q == 0.0))
-        return 0.0;
-    double mx = (p > q) ? p : q;
-    double mn = (p > q) ? q : p;
-    double r = mn / mx;
-    double base = 0.0;
-    if (r > 0.41421356237309503)
-    {
-        r = (r - 1.0) / (r + 1.0);
-        base = PI / 4;
-    }
-    double sum = 0.0;
-    double term = r;
-    double r2 = r * r;
-    for (int n = 0; n < 40; n++)
-    {
-        sum += ((n & 1) ? -term : term) / (2 * n + 1);
-        term *= r2;
-    }
-    double a = base + sum;
-    if (p > q)
-        a = PI / 2 - a;
-    if (x < 0)
-        a = PI - a;
-    if (y < 0)
-        a = -a;
-    return a;
 }
 
 // Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
@@ -633,7 +599,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
             double disc = B * B - A * C;
             if (disc >= 0.0)
             {
-                double sq = sqrtD(disc);
+                double sq = rasterGradientSqrt(disc);
                 s[roots++] = (B + sq) / A;
                 s[roots++] = (B - sq) / A;
                 if (s[0] < s[1])
@@ -663,7 +629,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
     // CONICAL: the counter-clockwise angle of (p - c) on the screen in turns, minus the
     // start angle, modulo one turn. Y grows downwards, so the y difference is negated.
     const double PI = 3.14159265358979323846;
-    double ang = atan2D(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
+    double ang = rasterGradientAtan2(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
     double start = (double)g[2] * scale / 360.0;
     double u = ang - start;
     double fl = (double)(int64)u;
@@ -723,6 +689,342 @@ uint32 sampleAt(const cRasterCompImage& img, int64 x, int64 y)
     if (bilinear)
         return bilinearSample(img, fx - FIX_ONE / 2, fy - FIX_ONE / 2);
     return fetch(img, fx >> 16, fy >> 16);
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Gradient rows. gradientRow() gives the n values sampleAt() gives at (sx + i, sy),
+// with the same arithmetic. Three things make it faster, none of them changes a bit:
+//  - a colour table of gradientColor(stops, t) for t = 0..65536, built by calling it
+//    (see buildGradientTable). Every repeated parameter is in that range, so the table
+//    is indexed by it directly.
+//  - a linear gradient with a transform that is absent or affine with W == 1 steps its
+//    parameter exactly (linearRow): see the comment there.
+//  - radial and conical sums use the same double expressions as gradientSample(), with
+//    the loop-invariant ones computed once, and the exact helpers of rasterGradient.cpp.
+
+const uint32 GRADIENT_TABLE_SIZE = (uint32)FIX_ONE + 1;
+
+// The colour of a gradient at t, already mapped by the repeat mode (0..65536).
+inline uint32 gradientColourAt(const cRasterCompImage& img, int64 t, const uint32* table)
+{
+    if (table != NULL)
+        return table[(uint32)t];
+    return gradientColor(img.getStops(), t);
+}
+
+// The table of gradientColor() for every t of the parameter range. The stops are not empty.
+void buildGradientTable(const cRasterCompImage& img, cArray<uint32>& table)
+{
+    const cArray<RasterGradientStop>& stops = img.getStops();
+    table.changeSize(GRADIENT_TABLE_SIZE);
+    for (int64 t = 0; t <= FIX_ONE; t++)
+        table[(uint32)t] = gradientColor(stops, t);
+}
+
+// A gradient source of a call covering at least this many pixels gets its colour table; a
+// smaller call samples through gradientColor() directly (the same values, no table build).
+const uint64 GRADIENT_TABLE_MIN_PIXELS = 40000;
+
+// The colour table of a gradient image when the call covers enough pixels, else NULL.
+const uint32* gradientTableFor(const cRasterCompImage& img, uint64 pixels, cArray<uint32>& table)
+{
+    if (img.isSolid() || (img.getGradient() == RASTER_COMP_GRADIENT_NONE) ||
+        (img.getStops().getSize() == 0) || (pixels < GRADIENT_TABLE_MIN_PIXELS))
+        return NULL;
+    buildGradientTable(img, table);
+    return table.getBuffer();
+}
+
+// The exact linear parameter: the same expressions as gradientSample(), at (fx, fy).
+uint32 linearColourAt(const cRasterCompImage& img, int64 fx, int64 fy, const uint32* table)
+{
+    const int32* g = img.getGeometry();
+    int64 dx = (int64)g[2] - g[0];
+    int64 dy = (int64)g[3] - g[1];
+    int64 a = ((fx - g[0]) * dx) + ((fy - g[1]) * dy);
+    int64 b = (dx * dx) + (dy * dy);
+    int64 t = 0;
+    if ((b >> 16) != 0)
+        t = floorDiv(a, b >> 16);
+    if (!gradientRepeat(img.getRepeat(), t))
+        return 0;
+    return gradientColourAt(img, t, table);
+}
+
+// The row of a linear gradient by an exact stepper, when the transform is absent or
+// affine with W == 1 (m20 == m21 == 0, m22 == FIX_ONE). False: the caller samples per pixel.
+//
+// With the pre-transform centres x_i = x0 + i * 65536 and a fixed y, the transform gives
+// X_i = floor((m00 x_i + m01 y + m02 65536) / 65536) = X_0 + i m00, since m00 * 65536 * i is
+// a multiple of 65536, and likewise Y_i = Y_0 + i m10. With W == FIX_ONE the reference
+// returns X and Y themselves. The quantity a_i = (X_i - g0) dx + (Y_i - g1) dy is then
+// a_0 + i * step with step = m00 dx + m10 dy, exactly. B = (dx^2 + dy^2) >> 16 is constant,
+// and t_i = floor(a_i / B). Writing a = q B + r with 0 <= r < B, a step of step = qd B + rd
+// (0 <= rd < B) gives q' = q + qd, r' = r + rd, and one carry when r' >= B, which
+// keeps 0 <= r < B and q = floor(a / B) exactly.
+//
+// Overflow: the reference computes the same products in int64, so the stepper is used only
+// when every value involved provably stays below 2^60 in magnitude. Each quantity is
+// linear in i, so checking its two end points bounds the whole row. The check is made in
+// double (with ample margin over the rounding of the sums).
+bool linearRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint32* table, uint32* out)
+{
+    const double LIMIT = 1152921504606846976.0; // 2^60
+    const int32* g = img.getGeometry();
+    int64 m00 = FIX_ONE, m01 = 0, m02 = 0;
+    int64 m10 = 0, m11 = FIX_ONE, m12 = 0;
+    if (img.hasTransform())
+    {
+        const RasterTransform& T = img.getTransform();
+        if ((T.m[2][0] != 0) || (T.m[2][1] != 0) || (T.m[2][2] != FIX_ONE))
+            return false;
+        m00 = T.m[0][0];
+        m01 = T.m[0][1];
+        m02 = T.m[0][2];
+        m10 = T.m[1][0];
+        m11 = T.m[1][1];
+        m12 = T.m[1][2];
+    }
+    const int64 dx = (int64)g[2] - g[0];
+    const int64 dy = (int64)g[3] - g[1];
+    if ((dx >= (1 << 30)) || (dx <= -(1 << 30)) || (dy >= (1 << 30)) || (dy <= -(1 << 30)))
+        return false;
+
+    // The pre-transform first and last centres and the bounds of the transform sums.
+    const int64 x0 = (sx << 16) + FIX_ONE / 2;
+    const int64 y0 = (sy << 16) + FIX_ONE / 2;
+    const double xLast = (double)x0 + (double)(n - 1) * (double)FIX_ONE;
+    const double xA = (x0 < 0) ? -(double)x0 : (double)x0;
+    const double xB = (xLast < 0) ? -xLast : xLast;
+    const double xMax = (xA > xB) ? xA : xB;
+    const double yMax = (y0 < 0) ? -(double)y0 : (double)y0;
+    const double bx = (double)((m00 < 0) ? -m00 : m00) * xMax + (double)((m01 < 0) ? -m01 : m01) * yMax +
+                      (double)((m02 < 0) ? -m02 : m02) * (double)FIX_ONE;
+    const double by = (double)((m10 < 0) ? -m10 : m10) * xMax + (double)((m11 < 0) ? -m11 : m11) * yMax +
+                      (double)((m12 < 0) ? -m12 : m12) * (double)FIX_ONE;
+    if (!(bx < LIMIT) || !(by < LIMIT))
+        return false;
+
+    // The first post-transform point (exactly the reference's transformPoint, W == FIX_ONE).
+    int64 X0 = x0;
+    int64 Y0 = y0;
+    if (img.hasTransform())
+    {
+        X0 = (((m00 * x0) + (m01 * y0) + (m02 * FIX_ONE)) >> 16);
+        Y0 = (((m10 * x0) + (m11 * y0) + (m12 * FIX_ONE)) >> 16);
+    }
+    const double Xlast = (double)X0 + (double)(n - 1) * (double)m00;
+    const double Ylast = (double)Y0 + (double)(n - 1) * (double)m10;
+    // The terms (X - g0) dx, (Y - g1) dy and their sum, and the step, at both end points.
+    const double dxD = (double)dx;
+    const double dyD = (double)dy;
+    const double pxA = ((double)X0 - g[0]) * dxD;
+    const double pxB = (Xlast - g[0]) * dxD;
+    const double pyA = ((double)Y0 - g[1]) * dyD;
+    const double pyB = (Ylast - g[1]) * dyD;
+    const double aA = pxA + pyA;
+    const double aB = pxB + pyB;
+    const double stepD = (double)m00 * dxD + (double)m10 * dyD;
+    if (!(pxA < LIMIT) || !(pxA > -LIMIT) || !(pxB < LIMIT) || !(pxB > -LIMIT) ||
+        !(pyA < LIMIT) || !(pyA > -LIMIT) || !(pyB < LIMIT) || !(pyB > -LIMIT) ||
+        !(aA < LIMIT) || !(aA > -LIMIT) || !(aB < LIMIT) || !(aB > -LIMIT) ||
+        !(stepD < LIMIT) || !(stepD > -LIMIT))
+        return false;
+
+    const RasterCompRepeat repeat = img.getRepeat();
+    const int64 b = (dx * dx) + (dy * dy);
+    const int64 B = b >> 16;
+    if (B == 0)
+    {
+        // The reference uses t = 0 for every pixel here.
+        int64 t = 0;
+        uint32 c = gradientRepeat(repeat, t) ? gradientColourAt(img, t, table) : 0;
+        for (uint32 i = 0; i < n; i++)
+            out[i] = c;
+        return true;
+    }
+
+    const int64 a0 = ((X0 - g[0]) * dx) + ((Y0 - g[1]) * dy);
+    const int64 step = (m00 * dx) + (m10 * dy);
+    int64 q = floorDiv(a0, B);
+    int64 r = a0 - q * B;
+    const int64 qd = floorDiv(step, B);
+    const int64 rd = step - qd * B;
+    for (uint32 i = 0; i < n; i++)
+    {
+        int64 t = q;
+        out[i] = gradientRepeat(repeat, t) ? gradientColourAt(img, t, table) : 0;
+        q += qd;
+        r += rd;
+        if (r >= B)
+        {
+            r -= B;
+            q++;
+        }
+    }
+    return true;
+}
+
+// The radial constants of gradientSample(), computed with the same expressions.
+struct cRadialConst
+{
+    double c1x, c1y, r1, cdx, cdy, dr, A;
+};
+
+cRadialConst radialConst(const int32* g)
+{
+    const double scale = 1.0 / FIX_ONE;
+    cRadialConst k;
+    double c1x = g[0] * scale, c1y = g[1] * scale, r1 = g[2] * scale;
+    double c2x = g[3] * scale, c2y = g[4] * scale, r2 = g[5] * scale;
+    double cdx = c2x - c1x, cdy = c2y - c1y, dr = r2 - r1;
+    k.c1x = c1x;
+    k.c1y = c1y;
+    k.r1 = r1;
+    k.cdx = cdx;
+    k.cdy = cdy;
+    k.dr = dr;
+    k.A = cdx * cdx + cdy * cdy - dr * dr;
+    return k;
+}
+
+// The radial colour at the gradient-space point (px, py), as gradientSample() gives it.
+uint32 radialColourAt(const cRasterCompImage& img, const cRadialConst& k, double px, double py,
+                      const uint32* table)
+{
+    RasterCompRepeat repeat = img.getRepeat();
+    double pdx = px - k.c1x, pdy = py - k.c1y;
+    double A = k.A;
+    double B = pdx * k.cdx + pdy * k.cdy + k.r1 * k.dr;
+    double C = pdx * pdx + pdy * pdy - k.r1 * k.r1;
+    double s[2];
+    int roots = 0;
+    if ((A < 1e-12) && (A > -1e-12))
+    {
+        if (B != 0.0)
+            s[roots++] = C / (2.0 * B);
+    }
+    else
+    {
+        double disc = B * B - A * C;
+        if (disc >= 0.0)
+        {
+            double sq = rasterGradientSqrt(disc);
+            s[roots++] = (B + sq) / A;
+            s[roots++] = (B - sq) / A;
+            if (s[0] < s[1])
+            {
+                double tmp = s[0];
+                s[0] = s[1];
+                s[1] = tmp;
+            }
+        }
+    }
+    for (int i = 0; i < roots; i++)
+    {
+        if (k.r1 + s[i] * k.dr < 0.0)
+            continue;
+        int64 t = (int64)(s[i] * FIX_ONE);
+        if ((double)t > s[i] * FIX_ONE)
+            t--;
+        if (!gradientRepeat(repeat, t))
+            continue;
+        return gradientColourAt(img, t, table);
+    }
+    return 0;
+}
+
+// The conical colour at the gradient-space point (px, py), as gradientSample() gives it.
+// cx, cy and start are its per-call constants.
+uint32 conicalColourAt(const cRasterCompImage& img, double px, double py, double cx, double cy,
+                       double start, const uint32* table)
+{
+    const double PI = 3.14159265358979323846;
+    double ang = rasterGradientAtan2(-(py - cy), px - cx) / (2.0 * PI);
+    double u = ang - start;
+    double fl = (double)(int64)u;
+    if (fl > u)
+        fl -= 1.0;
+    u -= fl;
+    int64 t = (int64)(u * FIX_ONE);
+    if (t < 0)
+        t = 0;
+    if (t > FIX_ONE - 1)
+        t = FIX_ONE - 1;
+    return gradientColourAt(img, t, table);
+}
+
+// The n values of a gradient source (not solid) at (sx + i, sy), as sampleAt() gives them.
+void gradientRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, const uint32* table,
+                 uint32* out)
+{
+    if (n == 0)
+        return;
+    if (img.isSingular() || (img.getStops().getSize() == 0))
+    {
+        for (uint32 i = 0; i < n; i++)
+            out[i] = 0;
+        return;
+    }
+    const bool hasTransform = img.hasTransform();
+    const RasterTransform& T = img.getTransform();
+    const int32* g = img.getGeometry();
+    const double scale = 1.0 / FIX_ONE;
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_LINEAR)
+    {
+        if (linearRow(img, sx, sy, n, table, out))
+            return;
+        for (uint32 i = 0; i < n; i++)
+        {
+            int64 fx = ((sx + (int64)i) << 16) + FIX_ONE / 2;
+            int64 fy = (sy << 16) + FIX_ONE / 2;
+            if (hasTransform && !transformPoint(T, fx, fy, fx, fy))
+            {
+                out[i] = 0;
+                continue;
+            }
+            out[i] = linearColourAt(img, fx, fy, table);
+        }
+        return;
+    }
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_RADIAL)
+    {
+        const cRadialConst k = radialConst(g);
+        for (uint32 i = 0; i < n; i++)
+        {
+            int64 fx = ((sx + (int64)i) << 16) + FIX_ONE / 2;
+            int64 fy = (sy << 16) + FIX_ONE / 2;
+            if (hasTransform && !transformPoint(T, fx, fy, fx, fy))
+            {
+                out[i] = 0;
+                continue;
+            }
+            double px = fx * scale;
+            double py = fy * scale;
+            out[i] = radialColourAt(img, k, px, py, table);
+        }
+        return;
+    }
+
+    // CONICAL
+    const double cx = g[0] * scale;
+    const double cy = g[1] * scale;
+    const double start = (double)g[2] * scale / 360.0;
+    for (uint32 i = 0; i < n; i++)
+    {
+        int64 fx = ((sx + (int64)i) << 16) + FIX_ONE / 2;
+        int64 fy = (sy << 16) + FIX_ONE / 2;
+        if (hasTransform && !transformPoint(T, fx, fy, fx, fy))
+        {
+            out[i] = 0;
+            continue;
+        }
+        double px = fx * scale;
+        double py = fy * scale;
+        out[i] = conicalColourAt(img, px, py, cx, cy, start, table);
+    }
 }
 
 } // namespace
@@ -1093,13 +1395,19 @@ bool directAlphaRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, c
 }
 
 // The n values sampleAt() gives at (sx + i, sy): in place when allowed and possible,
-// else sampled into tmp (which holds at least n values).
+// else sampled into tmp (which holds at least n values). A gradient is sampled with its
+// colour table (table, may be NULL).
 const uint32* sampledRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n,
-                         bool allowDirect, cArray<uint32>& tmp)
+                         bool allowDirect, cArray<uint32>& tmp, const uint32* table)
 {
     const uint32* direct = NULL;
     if (allowDirect && directRow(img, sx, sy, n, direct))
         return direct;
+    if (!img.isSolid() && (img.getGradient() != RASTER_COMP_GRADIENT_NONE))
+    {
+        gradientRow(img, sx, sy, n, table, tmp.getBuffer());
+        return tmp.getBuffer();
+    }
     uint32* out = tmp.getBuffer();
     for (uint32 i = 0; i < n; i++)
         out[i] = sampleAt(img, sx + i, sy);
@@ -1141,12 +1449,18 @@ void rasterComposite(RasterPictOp op,
     // Row path: each row of each piece is composed by a kernel of the table.
     const cRasterKernels& kernels = rasterKernels();
     uint32 maxWidth = 0;
+    uint64 covered = 0;
     for (uint32 k = 0; k < pieces.getSize(); k++)
     {
         uint32 w = (uint32)(pieces[k].right - pieces[k].left);
         if (w > maxWidth)
             maxWidth = w;
+        covered += (uint64)w * (uint64)(pieces[k].bottom - pieces[k].top);
     }
+    cArray<uint32> srcTable;
+    cArray<uint32> maskTable;
+    const uint32* srcColours = gradientTableFor(src, covered, srcTable);
+    const uint32* maskColours = hasMask ? gradientTableFor(*mask, covered, maskTable) : NULL;
     cArray<uint32> srcBuf;
     cArray<uint32> maskBuf;
     cArray<uint32> dstBuf;
@@ -1200,7 +1514,7 @@ void rasterComposite(RasterPictOp op,
                 }
                 else
                 {
-                    mrow = sampledRow(*mask, mx, my, w, maskKind == OVERLAP_NONE, maskBuf);
+                    mrow = sampledRow(*mask, mx, my, w, maskKind == OVERLAP_NONE, maskBuf, maskColours);
                 }
             }
 
@@ -1233,7 +1547,7 @@ void rasterComposite(RasterPictOp op,
             }
             else
             {
-                const uint32* srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf);
+                const uint32* srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf, srcColours);
                 if (!hasMask && (op == RASTER_PICT_OVER))
                     kernels.overRow(d, srow, w);
                 else if (!hasMask && (op == RASTER_PICT_SRC))

@@ -115,6 +115,7 @@ add_executable(vision_tests
     test_rasterComposite.cpp
     test_rasterPinned.cpp
     test_rasterKernels.cpp
+    test_rasterGradient.cpp
     test_rasterGlyph.cpp
     test_rasterTransform.cpp
     test_rasterTrapezoid.cpp
