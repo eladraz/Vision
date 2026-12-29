@@ -29,60 +29,65 @@
  * POSSIBILITY OF SUCH DAMAGE
  */
 
-
 #ifndef __TBA_STL_VISION_IMAGE_GIF_H
 #define __TBA_STL_VISION_IMAGE_GIF_H
 
-/*
- * imageGif.h
- *
- * Declares the class cGIFImage, which is the Vision image representation of
- * the GIF (Graphics Interchange Format) files.
- *
- * Author: Elad Raz <e@eladraz.com>
+/**
+ * @addtogroup vision_codecs Image and compression codecs
+ * @{
+ */
+
+/**
+ * @file imageGif.h
+ * @brief Decode GIF frames.
+ * @author Elad Raz
  */
 
 #include "xStl/types.h"
 #include "xStl/stream/basicIO.h"
 #include "Vision/image/image.h"
 
-/*
- * class cGIFImage
- *
- * Decodes a frame of a GIF87a or GIF89a file. GIF images can store several
- * frames together. The frame is placed on the logical screen of the file
- * (the background is the background color of the file), and the result is an
- * 8 bits per pixel palette image in top-down order. Transparency and
- * animation are ignored.
+/** @brief Decode GIF87a and GIF89a images.
+ * Stream loading returns a top-down palette image on the logical screen;
+ * transparency and animation are ignored by that interface.
  */
 class cGIFImage : public cImage
 {
 public:
-    /*
-     * Empty constructor. Creates an empty (0x0) image.
-     */
+    /** @brief Construct an empty image. */
     cGIFImage();
 
-    /*
-     * Construct an image from a GIF stream. See 'loadGif'.
-     *
-     * stream      - The stream positioned at the beginning of the GIF file.
-     * imageNumber - The index of the frame inside the file (0 is the first).
-     *
-     * Throws exception in case of failure or unsupported format.
+    /** @brief Read a selected GIF frame.
+     * @param stream Input positioned at the start of the GIF.
+     * @param imageNumber Zero-based frame index.
+     * @throws cException If the file is invalid or the frame is unavailable.
      */
     explicit cGIFImage(basicInput& stream, uint32 imageNumber = 0);
 
-    /*
-     * Read a frame of a GIF file from the stream into this image.
-     *
-     * stream      - The stream positioned at the beginning of the GIF file.
-     * imageNumber - The index of the frame inside the file (0 is the first).
-     *               Throws exception if the file has no such frame.
-     *
-     * Throws exception in case of failure or corrupted files.
+    /** @brief Read a selected GIF frame into this image.
+     * @param stream Input positioned at the start of the GIF.
+     * @param imageNumber Zero-based frame index.
+     * @throws cException If the file is invalid or the frame is unavailable.
      */
     void loadGif(basicInput& stream, uint32 imageNumber = 0);
+
+    /** @brief Decode the first frame to top-down BGRA with transparency.
+     * @param encoded Complete encoded GIF.
+     * @param output Destination, unchanged on failure.
+     * @param maxPixels Maximum accepted decoded pixel count.
+     * @return True on success, false for invalid or unsupported input.
+     */
+    static bool decode(const cBuffer& encoded, cImage& output, uint32 maxPixels);
+private:
+    /** @brief Read a frame, optionally using the bounded BGRA path.
+     * @param stream Input GIF stream.
+     * @param imageNumber Zero-based frame index.
+     * @param output Destination image.
+     * @param budget Maximum pixels, or zero for the legacy palette path.
+     */
+    static void readFrame(basicInput& stream, uint32 imageNumber, cImage& output, uint32 budget);
 };
+
+/** @} */
 
 #endif // __TBA_STL_VISION_IMAGE_GIF_H

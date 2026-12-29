@@ -41,7 +41,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 #include "Vision/raster/rasterBlit.h"
 #include "Vision/raster/rasterRegion.h"
 

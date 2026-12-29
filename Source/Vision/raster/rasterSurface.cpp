@@ -43,7 +43,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 
 // The largest number of bytes of a surface (the same limit as cImage)
 static const uint64 RASTER_MAX_BYTES = 0x7FFFFFFF;

@@ -45,7 +45,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontText.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // One line of the processed text: [start, end) in units.
 struct drawLineRange

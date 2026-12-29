@@ -43,7 +43,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontCatalog.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // A weight class of the request or the entry: bold from 600.
 static bool boldOf(int32 weight)

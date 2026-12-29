@@ -45,7 +45,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontText.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // The justification added to the 'index'-th space of a line.
 static int32 breakShare(const cRasterTextState& state, uint32 index)

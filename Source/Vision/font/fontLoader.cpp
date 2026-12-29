@@ -42,7 +42,7 @@
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontLoader.h"
 #include "xStl/stream/fileStream.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // One line of the input, without its line terminator.
 struct bdfLine

@@ -41,7 +41,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 #include "Vision/raster/rasterBlit.h"
 
 // How the source block of one destination pixel is reduced

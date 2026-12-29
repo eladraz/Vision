@@ -91,6 +91,7 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/font/fontBitmap.cpp
 	Source/Vision/font/fontLoader.cpp
 	Source/Vision/font/fontPcf.cpp
+	Source/Vision/inflate.cpp
 	Source/Vision/font/fontInflate.cpp
 	Source/Vision/font/fontInstance.cpp
 	Source/Vision/font/fontBuiltin.cpp
@@ -143,4 +144,17 @@ target_link_libraries(Visioncm_static PUBLIC ${VISION_XSTL_DEP} ${CMAKE_THREAD_L
 if(VISION_BUILD_SHARED AND NOT WIN32)
 	add_library(Visioncm SHARED ${VISION_LIB_FILES})
 	target_link_libraries(Visioncm PUBLIC ${VISION_XSTL_DEP} ${CMAKE_THREAD_LIBS_INIT})
+endif()
+
+option(VISION_WEB_IMAGES "Build the native web image decoders" ON)
+if(VISION_WEB_IMAGES)
+    foreach(target Visioncm_static Visioncm)
+        if(TARGET ${target})
+            target_sources(${target} PRIVATE Source/Vision/image/webImage.cpp
+                Source/Vision/image/imagePng.cpp
+                Source/Vision/image/imageJpeg.cpp
+                Source/Vision/image/imageWebP.cpp
+                Source/Vision/image/imageVP8.cpp)
+        endif()
+    endforeach()
 endif()

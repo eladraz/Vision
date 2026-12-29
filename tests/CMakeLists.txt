@@ -124,3 +124,8 @@ add_test(NAME vision_tests
     COMMAND vision_tests
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 set_tests_properties(vision_tests PROPERTIES TIMEOUT 300)
+
+option(VISION_WEB_IMAGES "Test the native web image decoders" ON)
+if(VISION_WEB_IMAGES)
+    target_sources(vision_tests PRIVATE test_webImage.cpp)
+endif()

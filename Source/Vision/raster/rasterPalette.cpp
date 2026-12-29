@@ -44,7 +44,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 #include "Vision/raster/rasterPalette.h"
 
 // The Windows default 16 colour palette, index order, as {red, green, blue}

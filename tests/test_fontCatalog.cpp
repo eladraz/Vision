@@ -46,7 +46,7 @@
 #include "xStl/os/os.h"
 #include "xStl/stream/ioStream.h"
 #include "Vision/font/fontCatalog.h"
-#include "../Source/Vision/font/fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 #include "tests.h"
 
 // A catalog entry of a family for the mock catalogs (no file, cell height set).

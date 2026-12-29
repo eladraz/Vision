@@ -43,7 +43,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontLoader.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // Table types (PCF_*) and format bits used by the reader.
 static const uint32 kTableProperties = 1;

@@ -48,7 +48,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterLine.h"
-#include "rasterLineInternal.h"
+#include "Vision/raster/internal/rasterLineInternal.h"
 
 // The dash patterns: runs of on, off, on, ... in pixels (see the API note).
 static const uint8 kPatternDash[]       = { 18, 6 };

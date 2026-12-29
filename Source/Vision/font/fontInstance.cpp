@@ -42,7 +42,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontInstance.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // Mean of n values, rounded to the nearest integer (halves up).
 static int32 roundedMean(int64 sum, int32 n)

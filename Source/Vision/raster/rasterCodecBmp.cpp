@@ -42,7 +42,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterCodec.h"
-#include "rasterCodecInternal.h"
+#include "Vision/raster/internal/rasterCodecInternal.h"
 
 // The largest DIB header accepted (BITMAPV5HEADER is 124 bytes).
 #define CODEC_MAX_HEADER_SIZE    0x1000

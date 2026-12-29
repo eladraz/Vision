@@ -44,7 +44,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterCodec.h"
-#include "rasterCodecInternal.h"
+#include "Vision/raster/internal/rasterCodecInternal.h"
 
 #define CODEC_FAIL() XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR)
 

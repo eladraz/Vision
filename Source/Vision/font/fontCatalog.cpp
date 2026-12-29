@@ -77,7 +77,7 @@
 #include "Vision/font/fontCatalog.h"
 #include "Vision/font/fontLoader.h"
 #include "xStl/stream/fileStream.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // One row of the face-name table.
 struct catalogAliasRow

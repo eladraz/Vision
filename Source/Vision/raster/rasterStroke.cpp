@@ -47,7 +47,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterLine.h"
-#include "rasterLineInternal.h"
+#include "Vision/raster/internal/rasterLineInternal.h"
 
 // Floating point helpers (no libm in portable code)
 

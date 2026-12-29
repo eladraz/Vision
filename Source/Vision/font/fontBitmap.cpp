@@ -41,7 +41,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontBitmap.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // Stable bottom-up merge sort by code (equal codes keep their insertion order).
 static void sortGlyphs(cArray<cBitmapGlyph>& glyphs)

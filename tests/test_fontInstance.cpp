@@ -44,7 +44,7 @@
 #include "xStl/stream/ioStream.h"
 #include "Vision/font/fontLoader.h"
 #include "Vision/font/fontInstance.h"
-#include "../Source/Vision/font/fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 #include "tests.h"
 
 // The strike of a fixture file.

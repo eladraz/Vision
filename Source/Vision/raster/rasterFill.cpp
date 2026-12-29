@@ -59,7 +59,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 #include "Vision/raster/rasterFill.h"
 
 namespace {

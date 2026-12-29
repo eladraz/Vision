@@ -167,6 +167,7 @@
     <ClCompile Include="test_filters.cpp" />
     <ClCompile Include="test_fontApi.cpp" />
     <ClCompile Include="test_gif.cpp" />
+    <ClCompile Include="test_webImage.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="test_image.cpp" />
     <ClCompile Include="test_imageUtils.cpp" />
     <ClCompile Include="test_layer.cpp" />

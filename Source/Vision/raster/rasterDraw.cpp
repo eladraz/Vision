@@ -45,7 +45,7 @@
  */
 
 #include "Vision/visionPrecompiled.h"
-#include "rasterInternal.h"
+#include "Vision/raster/internal/rasterInternal.h"
 
 static int32 minInt32(int32 a, int32 b) { return (a < b) ? a : b; }
 static int32 maxInt32(int32 a, int32 b) { return (a > b) ? a : b; }

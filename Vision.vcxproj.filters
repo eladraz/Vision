@@ -68,6 +68,21 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp">
       <Filter>Source Files\Vision\image</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\webImage.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imagePng.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageJpeg.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageWebP.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageVP8.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
@@ -169,15 +184,27 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\webImage.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imagePng.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageJpeg.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageWebP.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h">
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterInternal.h">
       <Filter>Source Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h">
       <Filter>Header Files\Vision\raster</Filter>
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterLineInternal.h">
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterLineInternal.h">
       <Filter>Source Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterShape.h">
@@ -207,7 +234,7 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCodec.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecInternal.h">
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterCodecInternal.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterLine.h">
@@ -224,7 +251,7 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBitmap.cpp">
       <Filter>Source Files\Vision\font</Filter>
     </ClCompile>
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\font\fontInternal.h">
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\internal\fontInternal.h">
       <Filter>Source Files\Vision\font</Filter>
     </ClInclude>
   </ItemGroup>
@@ -239,6 +266,27 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\inflate.cpp">
+      <Filter>Source Files\Vision</Filter>
+    </ClCompile>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageInput.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageVP8.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Filter.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Predict.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Tables.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\internal\inflate.h">
+      <Filter>Source Files\Vision</Filter>
+    </ClInclude>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInflate.cpp">
       <Filter>Source Files\Vision\font</Filter>
     </ClCompile>

@@ -155,6 +155,11 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\image.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageBmp.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\webImage.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imagePng.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageJpeg.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageWebP.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageVP8.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterRegion.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterShape.cpp" />
@@ -192,6 +197,10 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontText.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontTypes.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\webImage.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imagePng.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageJpeg.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageWebP.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterShape.h" />
@@ -203,11 +212,11 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterPalette.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterSurface.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCodec.h" />
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterCodecInternal.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterCodecInternal.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterLine.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterTypes.h" />
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterInternal.h" />
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\raster\rasterLineInternal.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterInternal.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterLineInternal.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\visionPrecompiled.h" />
   </ItemGroup>
   <ItemGroup>
@@ -220,7 +229,7 @@
   </ImportGroup>
   <ItemGroup>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontBitmap.cpp" />
-    <ClInclude Include="$(VISION_PATH)\Source\Vision\font\fontInternal.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\font\internal\fontInternal.h" />
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontLoader.cpp" />
@@ -229,6 +238,13 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontPcf.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\inflate.cpp" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageInput.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageVP8.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Filter.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Predict.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Tables.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\internal\inflate.h" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\font\fontInflate.cpp" />
   </ItemGroup>
   <ItemGroup>

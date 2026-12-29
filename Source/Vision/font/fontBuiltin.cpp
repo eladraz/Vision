@@ -44,7 +44,7 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/font/fontBitmap.h"
-#include "fontInternal.h"
+#include "Vision/font/internal/fontInternal.h"
 
 // Rows of the glyphs 32..126, seven bytes each.
 static const uint8 kBuiltin[95][7] =
