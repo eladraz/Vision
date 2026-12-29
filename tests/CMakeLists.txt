@@ -110,6 +110,7 @@ add_executable(vision_tests
     test_rasterLine.cpp
     test_rasterCodec.cpp
     test_rasterFill.cpp
+    test_rasterFillDiff.cpp
     test_rasterComposite.cpp
     test_rasterPinned.cpp
     test_rasterKernels.cpp
