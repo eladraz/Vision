@@ -121,6 +121,7 @@ public:
                                bool wantEqual) const override;
     virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
                                      bool wantEqual) const override;
+    virtual void gradientSqrtRow(double* v, uint32 n) const override;
 };
 
 // The mask kinds of the composite kernels.
@@ -515,6 +516,109 @@ uint32 cRasterKernelsNeon::findRunStartLeft8(const uint8* row, uint32 n, uint32 
             return n - i;
     }
     return n;
+}
+
+// The square root of the radial gradient (gradientSqrtRow), computed by the same iteration as
+// the scalar helper of rasterGradient.cpp. The exact build runs rasterGradientSqrt() in lanes
+// with the same operations: divide, add, multiply by 0.5 and ordered compares, no fused
+// operations. A lane that has finished keeps its value (the early exit of the scalar loop); a
+// block ends when all its lanes have finished. A NaN lane never finishes, as in scalar. The
+// chains of a block are stepped together, so their divisions overlap.
+// Not-less-or-equal as a mask (true for NaN lanes too).
+inline uint64x2_t cmpNlePd(float64x2_t a, float64x2_t b)
+{
+    return veorq_u64(vcleq_f64(a, b), vdupq_n_u64(~(uint64)0));
+}
+
+#if !VISION_FAST_MATH
+struct cSqrtChain
+{
+    float64x2_t v, x, xPrev, result;
+    uint64x2_t active;
+};
+
+void sqrtChainStart(cSqrtChain& c, float64x2_t v)
+{
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    const float64x2_t one = vdupq_n_f64(1.0);
+    c.v = v;
+    c.active = cmpNlePd(v, zero);
+    c.x = vbslq_f64(vcgtq_f64(v, one), v, one);
+    c.xPrev = zero;
+    c.result = zero;
+}
+
+// One step of the scalar loop at index k (see rasterGradientSqrt()), for the active lanes.
+void sqrtChainStep(cSqrtChain& c, int k)
+{
+    const float64x2_t half = vdupq_n_f64(0.5);
+    float64x2_t next = vmulq_f64(half, vaddq_f64(c.x, vdivq_f64(c.v, c.x)));
+    uint64x2_t eqX = vceqq_f64(next, c.x);
+    uint64x2_t done = vandq_u64(c.active, eqX);
+    c.result = vbslq_f64(done, c.x, c.result);
+    if (k > 0)
+    {
+        // The two-cycle of the scalar loop, with the parity of its step k.
+        uint64x2_t eqPrev = vandq_u64(c.active, vbicq_u64(vceqq_f64(next, c.xPrev), eqX));
+        float64x2_t cycle = (((80 - (k - 1)) % 2) == 0) ? c.xPrev : c.x;
+        c.result = vbslq_f64(eqPrev, cycle, c.result);
+        done = vorrq_u64(done, eqPrev);
+    }
+    c.active = vbicq_u64(c.active, done);
+    c.xPrev = vbslq_f64(c.active, c.x, c.xPrev);
+    c.x = vbslq_f64(c.active, next, c.x);
+}
+
+// The values of one block (CHAINS chains of 2 lanes), in place.
+void sqrtBlock(double* v)
+{
+    const int CHAINS = 4;
+    cSqrtChain c[CHAINS];
+    for (int j = 0; j < CHAINS; j++)
+        sqrtChainStart(c[j], vld1q_f64(v + 2 * j));
+    for (int k = 0; k < 80; k++)
+    {
+        uint64x2_t any = c[0].active;
+        for (int j = 1; j < CHAINS; j++)
+            any = vorrq_u64(any, c[j].active);
+        if ((vgetq_lane_u64(any, 0) | vgetq_lane_u64(any, 1)) == 0)
+            break;
+        for (int j = 0; j < CHAINS; j++)
+            sqrtChainStep(c[j], k);
+    }
+    // The lanes that ran all 80 steps hold x, as the scalar loop returns it.
+    for (int j = 0; j < CHAINS; j++)
+        vst1q_f64(v + 2 * j, vbslq_f64(c[j].active, c[j].x, c[j].result));
+}
+#else
+// rasterGradientSqrtFast(): 0 for v <= 0 (and for -0), else the hardware square root.
+void sqrtBlock(double* v)
+{
+    const int CHAINS = 4;
+    for (int j = 0; j < CHAINS; j++)
+    {
+        float64x2_t x = vld1q_f64(v + 2 * j);
+        vst1q_f64(v + 2 * j, vbslq_f64(cmpNlePd(x, vdupq_n_f64(0.0)), vsqrtq_f64(x), vdupq_n_f64(0.0)));
+    }
+}
+#endif
+
+// v[i] = gradientSqrt(v[i]) for i < n, in blocks of eight; the last block is padded with 1.0.
+void cRasterKernelsNeon::gradientSqrtRow(double* v, uint32 n) const
+{
+    const uint32 BLOCK = 8;
+    uint32 i = 0;
+    for (; i + BLOCK <= n; i += BLOCK)
+        sqrtBlock(v + i);
+    if (i < n)
+    {
+        double tail[BLOCK];
+        for (uint32 j = 0; j < BLOCK; j++)
+            tail[j] = (i + j < n) ? v[i + j] : 1.0;
+        sqrtBlock(tail);
+        for (uint32 j = i; j < n; j++)
+            v[j] = tail[j - i];
+    }
 }
 
 } // namespace

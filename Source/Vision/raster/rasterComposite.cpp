@@ -597,7 +597,8 @@ double sqrtD(double v)
 }
 
 // The square root and arc tangent of the gradient samplers: the exact helpers, or with
-// VISION_FAST_MATH the approximations of rasterFastMath.h.
+// VISION_FAST_MATH the approximations of rasterFastMath.h. The row path takes the square
+// roots from the kernel table instead, with the same values.
 double gradientSqrt(double v)
 {
 #if VISION_FAST_MATH
@@ -863,7 +864,9 @@ uint32 sampleAt(const cRasterCompImage& img, int64 x, int64 y)
 //  - a linear gradient with a transform that is absent or affine with W == 1 steps its
 //    parameter exactly (linearRow): see the comment there.
 //  - radial and conical sums use the same double expressions as gradientSample(), with
-//    the loop-invariant ones computed once, and the helpers gradientSqrt/gradientAtan2 of rasterGradient.cpp.
+//    the loop-invariant ones computed once. The radial square roots of a block of pixels
+//    run together in the kernel table (gradientSqrtRow), and the conical angle is
+//    gradientAtan2 of rasterGradient.cpp.
 
 const uint32 GRADIENT_TABLE_SIZE = (uint32)FIX_ONE + 1;
 
@@ -1051,36 +1054,68 @@ cRadialConst radialConst(const int32* g)
     return k;
 }
 
-// The radial colour at the gradient-space point (px, py), as gradientSample() gives it.
-uint32 radialColourAt(const cRasterCompImage& img, const cRadialConst& k, double px, double py,
-                      const uint32* table)
+// A radial pixel after the quadratic of its roots: the kind, and the coefficients A, B, C.
+enum RadialKind
 {
-    RasterCompRepeat repeat = img.getRepeat();
+    RADIAL_NONE,
+    RADIAL_LINEAR,
+    RADIAL_QUADRATIC
+};
+
+struct cRadialPixel
+{
+    RadialKind kind;
+    double A, B, C;
+};
+
+// The quadratic of the gradient-space point (px, py) (the expressions of gradientSample()).
+// For a quadratic pixel, the discriminant is returned in disc: its square root is the
+// next step, taken for the whole block by the kernel table.
+inline void radialQuadratic(const cRadialConst& k, double px, double py, cRadialPixel& p, double& disc)
+{
     double pdx = px - k.c1x, pdy = py - k.c1y;
     double A = k.A;
     double B = pdx * k.cdx + pdy * k.cdy + k.r1 * k.dr;
     double C = pdx * pdx + pdy * pdy - k.r1 * k.r1;
-    double s[2];
-    int roots = 0;
+    p.A = A;
+    p.B = B;
+    p.C = C;
+    disc = 0.0;
+    p.kind = RADIAL_NONE;
     if ((A < 1e-12) && (A > -1e-12))
     {
-        if (B != 0.0)
-            s[roots++] = C / (2.0 * B);
+        p.kind = RADIAL_LINEAR;
+        return;
     }
+    disc = B * B - A * C;
+    if (disc >= 0.0)
+        p.kind = RADIAL_QUADRATIC;
     else
+        disc = 0.0;
+}
+
+// The radial colour of a pixel, from its quadratic and sq = the square root of its
+// discriminant (for a quadratic pixel). The roots are tried in the order of gradientSample().
+uint32 radialColour(const cRasterCompImage& img, const cRadialConst& k, const cRadialPixel& p, double sq,
+                    const uint32* table)
+{
+    RasterCompRepeat repeat = img.getRepeat();
+    double s[2];
+    int roots = 0;
+    if (p.kind == RADIAL_LINEAR)
     {
-        double disc = B * B - A * C;
-        if (disc >= 0.0)
+        if (p.B != 0.0)
+            s[roots++] = p.C / (2.0 * p.B);
+    }
+    else if (p.kind == RADIAL_QUADRATIC)
+    {
+        s[roots++] = (p.B + sq) / p.A;
+        s[roots++] = (p.B - sq) / p.A;
+        if (s[0] < s[1])
         {
-            double sq = gradientSqrt(disc);
-            s[roots++] = (B + sq) / A;
-            s[roots++] = (B - sq) / A;
-            if (s[0] < s[1])
-            {
-                double tmp = s[0];
-                s[0] = s[1];
-                s[1] = tmp;
-            }
+            double tmp = s[0];
+            s[0] = s[1];
+            s[1] = tmp;
         }
     }
     for (int i = 0; i < roots; i++)
@@ -1154,19 +1189,41 @@ void gradientRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, cons
 
     if (img.getGradient() == RASTER_COMP_GRADIENT_RADIAL)
     {
+        // Blocks of pixels: the quadratics first, then the square roots of their discriminants
+        // together (gradientSqrtRow of the kernel table, the values of gradientSqrt()), then the
+        // roots and colours. Each pixel gets the bits of the one-pixel expressions.
         const cRadialConst k = radialConst(g);
-        for (uint32 i = 0; i < n; i++)
+        const cRasterKernels& kernels = rasterKernels();
+        const uint32 BLOCK = 64;
+        cRadialPixel pix[BLOCK];
+        double disc[BLOCK];
+        for (uint32 base = 0; base < n; base += BLOCK)
         {
-            int64 fx = ((sx + (int64)i) << 16) + FIX_ONE / 2;
-            int64 fy = (sy << 16) + FIX_ONE / 2;
-            if (hasTransform && !transformPoint(T, fx, fy, fx, fy))
+            const uint32 m = (n - base < BLOCK) ? (n - base) : BLOCK;
+            for (uint32 j = 0; j < m; j++)
             {
-                out[i] = 0;
-                continue;
+                uint32 i = base + j;
+                int64 fx = ((sx + (int64)i) << 16) + FIX_ONE / 2;
+                int64 fy = (sy << 16) + FIX_ONE / 2;
+                pix[j].kind = RADIAL_NONE;
+                pix[j].A = pix[j].B = pix[j].C = 0.0;
+                disc[j] = 0.0;
+                if (hasTransform && !transformPoint(T, fx, fy, fx, fy))
+                {
+                    out[i] = 0;
+                    continue;
+                }
+                double px = fx * scale;
+                double py = fy * scale;
+                radialQuadratic(k, px, py, pix[j], disc[j]);
             }
-            double px = fx * scale;
-            double py = fy * scale;
-            out[i] = radialColourAt(img, k, px, py, table);
+            kernels.gradientSqrtRow(disc, m);
+            for (uint32 j = 0; j < m; j++)
+            {
+                uint32 i = base + j;
+                // A pixel without a quadratic (or outside the transform) has no roots: 0.
+                out[i] = radialColour(img, k, pix[j], disc[j], table);
+            }
         }
         return;
     }

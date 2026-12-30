@@ -54,6 +54,10 @@
  *  - The square root and arc tangent helpers against the reference over 5,000,000 random
  *    inputs each (random exponents, bit patterns, denormals, huge values, near-integers,
  *    zeros of both signs, infinities and NaN) and a grid of special values.
+ *  - The square root row (gradientSqrtRow) of every dispatch level compiled in and supported,
+ *    over 20,000,000 inputs per level (random exponents, bit patterns, denormals, values near
+ *    perfect squares, huge values, zeros, negatives, infinities and NaN) in blocks of random
+ *    length, bit for bit against the scalar helper; then the sweep above on each level.
  *
  * Author: Elad Raz <e@eladraz.com>
  */
@@ -65,6 +69,7 @@
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/internal/rasterGradient.h"
 #include "Vision/raster/internal/rasterFastMath.h"
+#include "Vision/raster/internal/rasterKernels.h"
 #include "testUtils.h"
 #include "tests.h"
 
@@ -1310,6 +1315,115 @@ void numericHelpers(cCounts& counts)
     counts.mismatches += badAtan;
 }
 
+// The square root of the radial gradient, as the gradient row uses it: the scalar helper
+// (rasterGradientSqrt, or rasterGradientSqrtFast with VISION_FAST_MATH) of each value.
+double sqrtOracle(double v)
+{
+#if VISION_FAST_MATH
+    return rasterGradientSqrtFast(v);
+#else
+    return rasterGradientSqrt(v);
+#endif
+}
+
+// A square root input from one of the families: any bit pattern (NaN and infinities
+// included), full exponent range, denormals, values near a perfect square (a few ulps
+// away, at a random binary exponent), huge values, zeros of both signs, negatives, and
+// the specials.
+double sqrtInput(cRandom& rnd)
+{
+    union { double d; uint64 u; } v;
+    switch (rnd.below(8))
+    {
+    case 0:
+        v.u = rnd.word64();
+        break;
+    case 1:
+        v.u = (rnd.word64() & 0x800FFFFFFFFFFFFFULL) | ((uint64)rnd.below(2048) << 52);
+        break;
+    case 2:
+        v.u = (rnd.word64() & 0x000FFFFFFFFFFFFFULL) | ((rnd.below(2) != 0) ? 0x8000000000000000ULL : 0);
+        break;
+    case 3:
+        {
+            // k * k is exact below 2^52; the binary exponent is moved, then a few ulps.
+            double k = (double)rnd.below(1u << 26);
+            if (k == 0.0)
+                k = 1.0;
+            v.d = k * k;
+            int64 e = (int64)rnd.below(64) - 32;
+            v.u = (uint64)((int64)v.u + (e << 52));
+            int64 step = (int64)rnd.below(5) - 2;
+            v.u = (uint64)((int64)v.u + step);
+        }
+        break;
+    case 4:
+        v.u = 0x7FE0000000000000ULL | (rnd.word64() & 0x000FFFFFFFFFFFFFULL);
+        break;
+    case 5:
+        {
+            static const double specials[] = { 0.0, -0.0, 1.0, -1.0, 0.25, 2.0, 4.9e-324, -4.9e-324,
+                                               2.2250738585072014e-308, 1e-300, 1e300, 1.7976931348623157e308,
+                                               kInf, -kInf, kNaN };
+            v.d = specials[rnd.below(sizeof(specials) / sizeof(specials[0]))];
+        }
+        break;
+    case 6:
+        v.d = (double)(rnd.word64() >> 11) * (1.0 / 9007199254740992.0) * 1e6;
+        break;
+    default:
+        v.d = randomDouble(rnd);
+        break;
+    }
+    return v.d;
+}
+
+// The square root row of every dispatch level compiled in and supported by the host, over
+// SQRT_ROW_INPUTS values in blocks of random length (so every lane position and tail is
+// used), against the scalar helper bit for bit.
+void sqrtRows(cCounts& counts)
+{
+    const uint64 SQRT_ROW_INPUTS = 2000000;
+    const RasterSimdLevel levels[] = { RASTER_SIMD_SCALAR, RASTER_SIMD_SSE2, RASTER_SIMD_AVX2, RASTER_SIMD_NEON };
+    const RasterSimdLevel original = rasterKernels().level();
+    for (uint32 l = 0; l < sizeof(levels) / sizeof(levels[0]); l++)
+    {
+        if (!rasterKernelsAvailable(levels[l]) || !rasterKernelsForce(levels[l]))
+            continue;
+        TESTS_ASSERT(rasterKernels().level() == levels[l]);
+        cRandom rnd(4321 + l);
+        uint64 done = 0;
+        uint32 bad = 0;
+        while (done < SQRT_ROW_INPUTS)
+        {
+            const uint32 n = 1 + rnd.below(97);
+            double v[97];
+            double ref[97];
+            for (uint32 i = 0; i < n; i++)
+            {
+                v[i] = sqrtInput(rnd);
+                ref[i] = sqrtOracle(v[i]);
+            }
+            rasterKernels().gradientSqrtRow(v, n);
+            for (uint32 i = 0; i < n; i++)
+            {
+                if (!sameBits(v[i], ref[i]))
+                {
+                    bad++;
+                    if (bad <= 5)
+                        cout << "rasterGradient: sqrt row mismatch on level " << (uint32)levels[l] << " at " << done + i << endl;
+                }
+            }
+            done += n;
+        }
+        cout << "rasterGradient: " << done << " square roots of level " << (uint32)levels[l] << " compared, "
+             << bad << " mismatches" << endl;
+        counts.mismatches += bad;
+    }
+    rasterKernelsForce(original);
+    TESTS_ASSERT(rasterKernels().level() == original);
+}
+
 } // namespace
 
 class cTestRasterGradient : public cTestObject
@@ -1335,6 +1449,25 @@ public:
         cCounts numeric;
         numericHelpers(numeric);
         TESTS_ASSERT(numeric.mismatches == 0);
+
+        // The square root row of each dispatch level, and the sweep under each level (the
+        // radial rows run through the kernel table).
+        cCounts rows;
+        sqrtRows(rows);
+        TESTS_ASSERT(rows.mismatches == 0);
+        const RasterSimdLevel original = rasterKernels().level();
+        const RasterSimdLevel levels[] = { RASTER_SIMD_SCALAR, RASTER_SIMD_SSE2, RASTER_SIMD_AVX2, RASTER_SIMD_NEON };
+        for (uint32 l = 0; l < sizeof(levels) / sizeof(levels[0]); l++)
+        {
+            if (!rasterKernelsAvailable(levels[l]) || !rasterKernelsForce(levels[l]))
+                continue;
+            cCounts level;
+            gradientSweep(level);
+            cout << "rasterGradient: sweep on level " << (uint32)levels[l] << ", " << level.calls
+                 << " composites, " << level.mismatches << " mismatches" << endl;
+            TESTS_ASSERT(level.mismatches == 0);
+        }
+        rasterKernelsForce(original);
     }
 
     // Return the name of the module

@@ -96,6 +96,7 @@ public:
                                bool wantEqual) const override;
     virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
                                      bool wantEqual) const override;
+    virtual void gradientSqrtRow(double* v, uint32 n) const override;
 };
 
 typedef __m128i cVec;
@@ -705,6 +706,123 @@ uint32 cRasterKernelsSse2::findRunStartLeft8(const uint8* row, uint32 n, uint32 
             return n - i;
     }
     return n;
+}
+
+// The square root of the radial gradient (gradientSqrtRow), computed by the same iteration as
+// the scalar helper of rasterGradient.cpp. The exact build runs rasterGradientSqrt() in lanes
+// with the same operations: divide, add, multiply by 0.5 and ordered compares, no fused
+// operations. A lane that has finished keeps its value (the early exit of the scalar loop); a
+// block ends when all its lanes have finished. A NaN lane never finishes, as in scalar. The
+// chains of a block are stepped together, so their divisions overlap.
+// Not-less-or-equal as a mask (true for NaN lanes too).
+inline __m128d cmpNlePd(__m128d a, __m128d b)
+{
+    return _mm_cmpnle_pd(a, b);
+}
+
+#if !VISION_FAST_MATH
+inline __m128d selectPd(__m128d mask, __m128d a, __m128d b)
+{
+    return _mm_or_pd(_mm_and_pd(mask, a), _mm_andnot_pd(mask, b));
+}
+
+inline __m128d cmpGtPd(__m128d a, __m128d b)
+{
+    return _mm_cmpgt_pd(a, b);
+}
+
+inline __m128d cmpEqPd(__m128d a, __m128d b)
+{
+    return _mm_cmpeq_pd(a, b);
+}
+
+struct cSqrtChain
+{
+    __m128d v, x, xPrev, active, result;
+};
+
+void sqrtChainStart(cSqrtChain& c, __m128d v)
+{
+    const __m128d zero = _mm_setzero_pd();
+    const __m128d one = _mm_set1_pd(1.0);
+    c.v = v;
+    c.active = cmpNlePd(v, zero);
+    c.x = selectPd(cmpGtPd(v, one), v, one);
+    c.xPrev = zero;
+    c.result = zero;
+}
+
+// One step of the scalar loop at index k (see rasterGradientSqrt()), for the active lanes.
+void sqrtChainStep(cSqrtChain& c, int k)
+{
+    const __m128d half = _mm_set1_pd(0.5);
+    __m128d next = _mm_mul_pd(half, _mm_add_pd(c.x, _mm_div_pd(c.v, c.x)));
+    __m128d eqX = cmpEqPd(next, c.x);
+    __m128d done = _mm_and_pd(c.active, eqX);
+    c.result = selectPd(done, c.x, c.result);
+    if (k > 0)
+    {
+        // The two-cycle of the scalar loop, with the parity of its step k.
+        __m128d eqPrev = _mm_and_pd(c.active, _mm_andnot_pd(eqX, cmpEqPd(next, c.xPrev)));
+        __m128d cycle = (((80 - (k - 1)) % 2) == 0) ? c.xPrev : c.x;
+        c.result = selectPd(eqPrev, cycle, c.result);
+        done = _mm_or_pd(done, eqPrev);
+    }
+    c.active = _mm_andnot_pd(done, c.active);
+    c.xPrev = selectPd(c.active, c.x, c.xPrev);
+    c.x = selectPd(c.active, next, c.x);
+}
+
+// The values of one block (CHAINS chains of 2 lanes), in place.
+void sqrtBlock(double* v)
+{
+    const int CHAINS = 2;
+    cSqrtChain c[CHAINS];
+    for (int j = 0; j < CHAINS; j++)
+        sqrtChainStart(c[j], _mm_loadu_pd(v + 2 * j));
+    for (int k = 0; k < 80; k++)
+    {
+        __m128d any = c[0].active;
+        for (int j = 1; j < CHAINS; j++)
+            any = _mm_or_pd(any, c[j].active);
+        if (_mm_movemask_pd(any) == 0)
+            break;
+        for (int j = 0; j < CHAINS; j++)
+            sqrtChainStep(c[j], k);
+    }
+    // The lanes that ran all 80 steps hold x, as the scalar loop returns it.
+    for (int j = 0; j < CHAINS; j++)
+        _mm_storeu_pd(v + 2 * j, selectPd(c[j].active, c[j].x, c[j].result));
+}
+#else
+// rasterGradientSqrtFast(): 0 for v <= 0 (and for -0), else the hardware square root.
+void sqrtBlock(double* v)
+{
+    const int CHAINS = 2;
+    for (int j = 0; j < CHAINS; j++)
+    {
+        __m128d x = _mm_loadu_pd(v + 2 * j);
+        _mm_storeu_pd(v + 2 * j, _mm_and_pd(cmpNlePd(x, _mm_setzero_pd()), _mm_sqrt_pd(x)));
+    }
+}
+#endif
+
+// v[i] = gradientSqrt(v[i]) for i < n, in blocks; the last block is padded with 1.0.
+void cRasterKernelsSse2::gradientSqrtRow(double* v, uint32 n) const
+{
+    const uint32 BLOCK = 2 * 2;
+    uint32 i = 0;
+    for (; i + BLOCK <= n; i += BLOCK)
+        sqrtBlock(v + i);
+    if (i < n)
+    {
+        double tail[BLOCK];
+        for (uint32 j = 0; j < BLOCK; j++)
+            tail[j] = (i + j < n) ? v[i + j] : 1.0;
+        sqrtBlock(tail);
+        for (uint32 j = i; j < n; j++)
+            v[j] = tail[j - i];
+    }
 }
 
 } // namespace

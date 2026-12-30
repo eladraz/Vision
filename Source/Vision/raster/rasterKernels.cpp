@@ -50,6 +50,7 @@
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterKernels.h"
 #include "Vision/raster/internal/rasterFastMath.h"
+#include "Vision/raster/internal/rasterGradient.h"
 #include "xStl/os/os.h"
 #include "xStl/os/processorFeatures.h"
 #include "xStl/data/sarray.h"
@@ -404,6 +405,17 @@ uint32 cRasterKernelsScalar::findRunStartLeft8(const uint8* row, uint32 n, uint3
                                                uint32 mask, bool wantEqual) const
 {
     return scalarFindRunStartLeft(row, n, target, mask, wantEqual);
+}
+
+// The square root of the radial gradient, one value at a time (see gradientSqrtRow).
+void cRasterKernelsScalar::gradientSqrtRow(double* v, uint32 n) const
+{
+    for (uint32 i = 0; i < n; i++)
+#if VISION_FAST_MATH
+        v[i] = rasterGradientSqrtFast(v[i]);
+#else
+        v[i] = rasterGradientSqrt(v[i]);
+#endif
 }
 
 const cRasterKernels& rasterKernelsScalar()

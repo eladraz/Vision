@@ -138,6 +138,12 @@ public:
                                bool wantEqual) const = 0;
     virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
                                      bool wantEqual) const = 0;
+
+    // The square root of the radial gradient for n values, in place: v[i] = gradientSqrt(v[i])
+    // of rasterComposite.cpp, that is rasterGradientSqrt() (exact build) or
+    // rasterGradientSqrtFast() (VISION_FAST_MATH). The SIMD classes run the same iteration in
+    // vector lanes, so the bits are those of the scalar call.
+    virtual void gradientSqrtRow(double* v, uint32 n) const = 0;
 };
 
 // The portable kernels: every method, without vector instructions. The SIMD classes
@@ -174,6 +180,7 @@ public:
                                bool wantEqual) const override;
     virtual uint32 findRunStartLeft8(const uint8* row, uint32 n, uint32 target, uint32 mask,
                                      bool wantEqual) const override;
+    virtual void gradientSqrtRow(double* v, uint32 n) const override;
 };
 
 // The scalar kernels (always available).
