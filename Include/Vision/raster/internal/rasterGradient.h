@@ -36,10 +36,10 @@
 /*
  * rasterGradient.h
  *
- * Numeric helpers of the gradient sampler (private to Vision). Both functions return
- * exactly the bits of the reference loops they replace (see rasterGradient.cpp for
- * the argument); they are exported so that the differential tests can compare them
- * with the reference directly.
+ * Numeric helpers of the gradient sampler (private to Vision). The functions below
+ * return exactly the bits of the reference loops they replace (see rasterGradient.cpp
+ * for the argument); they are exported so that the differential tests can compare them
+ * with the reference directly. The VISION_FAST_MATH versions follow.
  *
  *   rasterGradientSqrt(v)   the 80-step Newton iteration of v >= 0 (0 for v <= 0)
  *   rasterGradientAtan2(y, x)  the 40-term series of atan2 of the reference
@@ -52,5 +52,16 @@ double rasterGradientSqrt(double v);
 
 // The arc tangent of the reference: the series of 40 terms, with the same reduction.
 double rasterGradientAtan2(double y, double x);
+
+/*
+ * The VISION_FAST_MATH versions (see rasterFastMath.h for the bounds):
+ *
+ *   rasterGradientSqrtFast(v)  the hardware square root for v >= 0 (0 for v <= 0)
+ *   rasterGradientAtan2Fast(y, x)  the same reduction as the reference, with the series of
+ *                              eight terms in z = r * r; the angle is within
+ *                              RASTER_FAST_ATAN_MAX_ERROR_TURNS of the reference
+ */
+double rasterGradientSqrtFast(double v);
+double rasterGradientAtan2Fast(double y, double x);
 
 #endif // __TBA_STL_VISION_RASTER_INTERNAL_RASTERGRADIENT_H

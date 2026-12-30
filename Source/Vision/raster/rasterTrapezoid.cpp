@@ -251,9 +251,9 @@ void addSpanPixel(int64 px, int64 xl, int64 xr, const cRasterRect& r, cTrapScrat
     }
     else
     {
+        const int64 q = (b - a) * RASTER_TRAP_XLEVELS;
         // Left-edge partial rounds half down; right-edge and both-edge partials
         // round half up (the reference AddTraps calibration, see rasterTrapezoid.h).
-        const int64 q = (b - a) * RASTER_TRAP_XLEVELS;
         const bool leftOnly = (xl > pl) && (xr >= pr);
         c = (uint32)(leftOnly ? ((q + 0x7FFF) >> 16) : ((q + 0x8000) >> 16));
     }

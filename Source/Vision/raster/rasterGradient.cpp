@@ -43,6 +43,11 @@
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/internal/rasterGradient.h"
+#include "Vision/raster/internal/rasterFastMath.h"
+
+#if defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+#include <emmintrin.h>
+#endif
 
 double rasterGradientSqrt(double v)
 {
@@ -115,6 +120,60 @@ double rasterGradientAtan2(double y, double x)
         term *= r2;
     }
     double a = base + sum;
+    if (p > q)
+        a = PI / 2 - a;
+    if (x < 0)
+        a = PI - a;
+    if (y < 0)
+        a = -a;
+    return a;
+}
+
+double rasterGradientSqrtFast(double v)
+{
+    if (v <= 0.0)
+        return 0.0;
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_sqrt(v);
+#elif defined(_MSC_VER) && (defined(_M_X64) || defined(_M_IX86))
+    return _mm_cvtsd_f64(_mm_sqrt_sd(_mm_setzero_pd(), _mm_set_sd(v)));
+#else
+    // No hardware square root known for this compiler: the exact iteration.
+    return rasterGradientSqrt(v);
+#endif
+}
+
+double rasterGradientAtan2Fast(double y, double x)
+{
+    const double PI = 3.14159265358979323846;
+    // The reduction of rasterGradientAtan2(): atan(r) = pi/4 + atan((r - 1) / (r + 1)) for
+    // r > tan(pi/8), so |r| <= tan(pi/8) = 0.41421356... afterwards.
+    double p = (y < 0) ? -y : y;
+    double q = (x < 0) ? -x : x;
+    if ((p == 0.0) && (q == 0.0))
+        return 0.0;
+    double mx = (p > q) ? p : q;
+    double mn = (p > q) ? q : p;
+    double r = mn / mx;
+    double base = 0.0;
+    if (r > 0.41421356237309503)
+    {
+        r = (r - 1.0) / (r + 1.0);
+        base = PI / 4;
+    }
+    // atan(r) = r * P(z), z = r * r, with P the alternating series 1 - z/3 + ... - z^7/15.
+    // The first omitted term is r^17 / 17 <= 1.9e-8 rad (about 3e-9 turns), since the terms
+    // decrease for |z| <= tan^2(pi/8). Horner's rule, eight coefficients.
+    double z = r * r;
+    double P = -1.0 / 15.0;
+    P = P * z + 1.0 / 13.0;
+    P = P * z - 1.0 / 11.0;
+    P = P * z + 1.0 / 9.0;
+    P = P * z - 1.0 / 7.0;
+    P = P * z + 1.0 / 5.0;
+    P = P * z - 1.0 / 3.0;
+    P = P * z + 1.0;
+    double a = base + r * P;
     if (p > q)
         a = PI / 2 - a;
     if (x < 0)

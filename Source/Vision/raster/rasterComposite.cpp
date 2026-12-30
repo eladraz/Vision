@@ -596,6 +596,26 @@ double sqrtD(double v)
     return rasterGradientSqrt(v);
 }
 
+// The square root and arc tangent of the gradient samplers: the exact helpers, or with
+// VISION_FAST_MATH the approximations of rasterFastMath.h.
+double gradientSqrt(double v)
+{
+#if VISION_FAST_MATH
+    return rasterGradientSqrtFast(v);
+#else
+    return rasterGradientSqrt(v);
+#endif
+}
+
+double gradientAtan2(double y, double x)
+{
+#if VISION_FAST_MATH
+    return rasterGradientAtan2Fast(y, x);
+#else
+    return rasterGradientAtan2(y, x);
+#endif
+}
+
 // Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
 bool gradientRepeat(RasterCompRepeat repeat, int64& t)
 {
@@ -628,13 +648,15 @@ uint32 stopStraight(const RasterGradientStop& s)
            ((uint32)(s.green >> 8) << 8) | (uint32)(s.blue >> 8);
 }
 
-// A straight 8 bit ARGB colour as premultiplied: each colour channel is MUL_UN8 by alpha.
+// A straight 8 bit ARGB colour as premultiplied: each colour channel is MUL_UN8 by alpha. The
+// exact product: the colours of a gradient are a table built once, and the VISION_FAST_MATH
+// error of a gradient is spent on its parameter only (see rasterFastMath.h).
 uint32 premultiply(uint32 straight)
 {
     uint32 a = straight >> 24;
-    uint32 r = rasterMulUn8((straight >> 16) & 0xFF, a);
-    uint32 g = rasterMulUn8((straight >> 8) & 0xFF, a);
-    uint32 b = rasterMulUn8(straight & 0xFF, a);
+    uint32 r = rasterMulUn8Exact((straight >> 16) & 0xFF, a);
+    uint32 g = rasterMulUn8Exact((straight >> 8) & 0xFF, a);
+    uint32 b = rasterMulUn8Exact(straight & 0xFF, a);
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
@@ -740,7 +762,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
             double disc = B * B - A * C;
             if (disc >= 0.0)
             {
-                double sq = rasterGradientSqrt(disc);
+                double sq = gradientSqrt(disc);
                 s[roots++] = (B + sq) / A;
                 s[roots++] = (B - sq) / A;
                 if (s[0] < s[1])
@@ -770,7 +792,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy)
     // CONICAL: the counter-clockwise angle of (p - c) on the screen in turns, minus the
     // start angle, modulo one turn. Y grows downwards, so the y difference is negated.
     const double PI = 3.14159265358979323846;
-    double ang = rasterGradientAtan2(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
+    double ang = gradientAtan2(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
     double start = (double)g[2] * scale / 360.0;
     double u = ang - start;
     double fl = (double)(int64)u;
@@ -841,7 +863,7 @@ uint32 sampleAt(const cRasterCompImage& img, int64 x, int64 y)
 //  - a linear gradient with a transform that is absent or affine with W == 1 steps its
 //    parameter exactly (linearRow): see the comment there.
 //  - radial and conical sums use the same double expressions as gradientSample(), with
-//    the loop-invariant ones computed once, and the exact helpers of rasterGradient.cpp.
+//    the loop-invariant ones computed once, and the helpers gradientSqrt/gradientAtan2 of rasterGradient.cpp.
 
 const uint32 GRADIENT_TABLE_SIZE = (uint32)FIX_ONE + 1;
 
@@ -1050,7 +1072,7 @@ uint32 radialColourAt(const cRasterCompImage& img, const cRadialConst& k, double
         double disc = B * B - A * C;
         if (disc >= 0.0)
         {
-            double sq = rasterGradientSqrt(disc);
+            double sq = gradientSqrt(disc);
             s[roots++] = (B + sq) / A;
             s[roots++] = (B - sq) / A;
             if (s[0] < s[1])
@@ -1081,7 +1103,7 @@ uint32 conicalColourAt(const cRasterCompImage& img, double px, double py, double
                        double start, const uint32* table)
 {
     const double PI = 3.14159265358979323846;
-    double ang = rasterGradientAtan2(-(py - cy), px - cx) / (2.0 * PI);
+    double ang = gradientAtan2(-(py - cy), px - cx) / (2.0 * PI);
     double u = ang - start;
     double fl = (double)(int64)u;
     if (fl > u)

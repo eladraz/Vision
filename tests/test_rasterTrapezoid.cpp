@@ -63,6 +63,8 @@
 #include "Vision/raster/rasterTypes.h"
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/rasterTrapezoid.h"
+#include "Vision/raster/internal/rasterFastMath.h"
+#include "testUtils.h"
 #include "tests.h"
 
 namespace {
@@ -246,17 +248,17 @@ void test_saturation()
     cRasterFixedTrapezoid b = makeTrap(0, 2 * ONE, 0, 0, 16384, 16384);
     cRasterFixedTrapezoid c = makeTrap(0, 2 * ONE, 0, 0, ONE, ONE);
     rasterAddTrapezoids(m.image(), 0, 0, &a, 1);
-    TESTS_ASSERT(m.get(0, 0) == 135 && m.get(0, 1) == 135 && m.get(1, 0) == 0);
+    TESTS_ASSERT((m.get(0, 0) == 135) && (m.get(0, 1) == 135) && (m.get(1, 0) == 0));
     rasterAddTrapezoids(m.image(), 0, 0, &b, 1);
-    TESTS_ASSERT(m.get(0, 0) == 195 && m.get(0, 1) == 195);
+    TESTS_ASSERT((m.get(0, 0) == 195) && (m.get(0, 1) == 195));
     rasterAddTrapezoids(m.image(), 0, 0, &c, 1);
-    TESTS_ASSERT(m.get(0, 0) == 255 && m.get(0, 1) == 255 && m.get(1, 1) == 0);
+    TESTS_ASSERT((m.get(0, 0) == 255) && (m.get(0, 1) == 255) && (m.get(1, 1) == 0));
 
     // One call with a list gives the same sums.
     cTrapMask l(RASTER_COMP_A8, 4, 2);
     cRasterFixedTrapezoid list[3] = { a, b, c };
     rasterAddTrapezoids(l.image(), 0, 0, list, 3);
-    TESTS_ASSERT(l.get(0, 0) == 255 && l.get(0, 1) == 255 && l.get(1, 0) == 0);
+    TESTS_ASSERT((l.get(0, 0) == 255) && (l.get(0, 1) == 255) && (l.get(1, 0) == 0));
 }
 
 void test_a1()

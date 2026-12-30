@@ -48,7 +48,7 @@
  *   opaque and transparent shortcuts stay valid. Every kernel level uses the same
  *   formula, so the levels still agree bit for bit with each other.
  *
- * Rasterizer and gradient constants follow in the sections below.
+ * Gradient and composite constants follow in the sections below.
  *
  * Author: Elad Raz <e@eladraz.com>
  */
@@ -57,6 +57,19 @@
 
 // Largest |fast - exact| of rasterMulUn8() over all operands in 0..255, in levels.
 const uint32 RASTER_FAST_MUL_MAX_ERROR = 1;
+
+// Gradients (rasterGradient.cpp). The square root is the hardware one, correctly rounded.
+// The arc tangent series of eight terms leaves a truncation error of at most 1.9e-8 radian,
+// that is RASTER_FAST_ATAN_MAX_ERROR_TURNS turns, which is at most
+// RASTER_FAST_ATAN_MAX_ERROR_T in the gradient parameter t of 16.16 (t = turns * 65536).
+const double RASTER_FAST_ATAN_MAX_ERROR_TURNS = 3.0e-9;
+const double RASTER_FAST_ATAN_MAX_ERROR_T = 0.0002;
+// Colour of a gradient: largest per channel |fast - exact| in levels, for stops at least
+// RASTER_FAST_GRADIENT_MIN_SPAN units of t apart (a closer pair is a hard edge, see
+// test_rasterFastMath). Measured, not analytic: the premultiplication is one fast product
+// (1 level) and a step of t moves the colour by at most 255 / span levels.
+const uint32 RASTER_FAST_GRADIENT_MAX_LEVELS = 2;
+const int64 RASTER_FAST_GRADIENT_MIN_SPAN = 128;
 
 // Largest per channel |fast - exact| of a Porter-Duff composite (rasterComposite, any operator
 // and mask), in levels. Analytic: a fast product adds at most one level, and error passes

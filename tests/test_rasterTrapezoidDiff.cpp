@@ -48,6 +48,8 @@
 #include "Vision/raster/rasterTypes.h"
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/rasterTrapezoid.h"
+#include "Vision/raster/internal/rasterFastMath.h"
+#include "testUtils.h"
 #include "tests.h"
 
 // The rasterizer before the edge stepping (the oracle).
@@ -457,6 +459,9 @@ cRasterCompImage imageOf(cMaskCase& c)
 }
 
 // One random case: the shapes of one call, applied by the oracle and the new code.
+// The largest A8 byte difference of the run, in levels (printed by the test).
+uint32 g_maxAaDiff = 0;
+
 uint32 runCase(cDiffRandom& rnd, uint32& mismatches)
 {
     cMaskCase base;
@@ -526,10 +531,16 @@ uint32 runCase(cDiffRandom& rnd, uint32& mismatches)
         }
     }
 
-    // Byte for byte, the whole buffer (the padding and the bits beyond the row included).
+    // The whole buffer (the padding and the bits beyond the row included).
     for (uint32 i = 0; i < base.bits.getSize(); i++)
-        if (base.bits[i] != other.bits[i])
+    {
+        uint32 a = base.bits[i], b = other.bits[i];
+        uint32 d = (a > b) ? (a - b) : (b - a);
+        if (d > g_maxAaDiff)
+            g_maxAaDiff = d;
+        if (d != 0)
             mismatches++;
+    }
     return count;
 }
 
@@ -547,7 +558,8 @@ public:
         for (uint32 i = 0; i < cases; i++)
             shapes += runCase(rnd, mismatches);
         cout << "trapezoid diff: " << cases << " masks, " << shapes << " shapes, "
-             << mismatches << " mismatching bytes" << endl;
+             << mismatches << " mismatching bytes, max A8 difference " << g_maxAaDiff
+             << " level(s)" << endl;
         TESTS_ASSERT(mismatches == 0);
     }
 

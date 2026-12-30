@@ -64,6 +64,8 @@
 #include "xStl/stream/ioStream.h"
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/internal/rasterGradient.h"
+#include "Vision/raster/internal/rasterFastMath.h"
+#include "testUtils.h"
 #include "tests.h"
 
 namespace {
@@ -288,9 +290,9 @@ uint32 stopStraight(const RasterGradientStop& s)
 uint32 premultiply(uint32 straight)
 {
     uint32 a = straight >> 24;
-    uint32 r = rasterMulUn8((straight >> 16) & 0xFF, a);
-    uint32 g = rasterMulUn8((straight >> 8) & 0xFF, a);
-    uint32 b = rasterMulUn8(straight & 0xFF, a);
+    uint32 r = rasterMulUn8Exact((straight >> 16) & 0xFF, a);
+    uint32 g = rasterMulUn8Exact((straight >> 8) & 0xFF, a);
+    uint32 b = rasterMulUn8Exact(straight & 0xFF, a);
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
@@ -525,7 +527,13 @@ struct cCounts
     uint32 calls;
     uint64 bytes;
     uint32 mismatches;
-    cCounts() : calls(0), bytes(0), mismatches(0) {}
+    uint32 maxDiff;   // largest byte difference from the reference, in levels
+    uint32 skipped;   // A1 composites with hard stops, not compared under VISION_FAST_MATH
+    uint64 hardPixels;    // pixels of the hard-stop composites
+    uint64 hardDiffering; // of which differ from the reference by more than the bound
+    uint32 hardAwayMax;   // largest difference of a hard-stop pixel away from a colour edge
+    cCounts() : calls(0), bytes(0), mismatches(0), maxDiff(0), skipped(0),
+                hardPixels(0), hardDiffering(0), hardAwayMax(0) {}
 };
 
 // A destination or a source buffer: guard bytes, the image, guard bytes.
@@ -627,6 +635,18 @@ uint32 makeStops(uint32 set, cRandom& rnd, RasterGradientStop* stops)
         stops[4] = randomStop(rnd, 65536);
         stops[5] = randomStop(rnd, 65536);
         return 6;
+    case 6:
+        // Spaced stops: every pair 128 to 167 apart. A span of 128 is the closest that is not a
+        // colour edge, where the colour slope (255 / 128 levels per unit of t) is the largest.
+        {
+            int32 pos = (int32)rnd.below(40000);
+            for (uint32 i = 0; i < 4; i++)
+            {
+                stops[i] = randomStop(rnd, pos);
+                pos += 128 + (int32)rnd.below(40);
+            }
+        }
+        return 4;
     default:
         {
             int32 pos[6];
@@ -868,9 +888,104 @@ cRasterCompImage makeSource(uint32 kind, uint32 repeat, uint32 transform, uint32
     return img;
 }
 
+// A hard-stop composite under VISION_FAST_MATH (stop sets 3, 4 and 5 of makeStops): two stops
+// closer than RASTER_FAST_GRADIENT_MIN_SPAN make a colour edge, which the approximate parameter
+// can move by a table step. The bound of the colour error does not hold on such an edge, so the
+// comparison is per pixel: a pixel is near an edge when a pixel within HARD_EDGE_RADIUS of it
+// (Chebyshev distance) differs from one of its neighbours in the reference by more than the bound.
+// Away from the edges the bound holds; on the edges, the differing pixels are counted, and
+// their share is limited by HARD_MAX_DIFFERING_PERMILLE (a permille of all the pixels).
+const int32 HARD_EDGE_RADIUS = 2;
+const uint64 HARD_MAX_DIFFERING_PERMILLE = 1;
+
+#if VISION_FAST_MATH
+// One pixel of an A8 or 32 bit destination as the largest per byte difference of two pixels.
+uint32 pixelDiff(uint32 a, uint32 b, uint32 bytes)
+{
+    uint32 m = 0;
+    for (uint32 i = 0; i < bytes; i++)
+    {
+        uint32 x = (a >> (8 * i)) & 0xFF, y = (b >> (8 * i)) & 0xFF;
+        uint32 d = (x > y) ? (x - y) : (y - x);
+        if (d > m)
+            m = d;
+    }
+    return m;
+}
+
+uint32 pixelAt(const cBuffer& buf, int32 x, int32 y, uint32 bytes)
+{
+    const uint8* p = buf.bits() + (int64)y * buf.stride() + (int64)x * bytes;
+    uint32 v = 0;
+    for (uint32 i = 0; i < bytes; i++)
+        v |= (uint32)p[i] << (8 * i);
+    return v;
+}
+
+// 'a' is the rasterComposite() result, 'b' the reference.
+void compareHardStops(const cBuffer& a, const cBuffer& b, RasterCompFormat format,
+                      int32 W, int32 H, uint32 tol, cCounts& counts)
+{
+    const uint32 bytes = (format == RASTER_COMP_A8) ? 1 : 4;
+    cArray<uint8> edge;
+    edge.changeSize((uint32)(W * H), false);
+    for (int32 y = 0; y < H; y++)
+        for (int32 x = 0; x < W; x++)
+        {
+            const uint32 v = pixelAt(b, x, y, bytes);
+            uint8 step = 0;
+            for (int32 dy = -1; dy <= 1; dy++)
+                for (int32 dx = -1; dx <= 1; dx++)
+                {
+                    const int32 nx = x + dx, ny = y + dy;
+                    if ((nx < 0) || (ny < 0) || (nx >= W) || (ny >= H))
+                        continue;
+                    if (pixelDiff(v, pixelAt(b, nx, ny, bytes), bytes) > tol)
+                        step = 1;
+                }
+            edge[(uint32)(y * W + x)] = step;
+        }
+    for (int32 y = 0; y < H; y++)
+        for (int32 x = 0; x < W; x++)
+        {
+            bool nearEdge = false;
+            for (int32 dy = -HARD_EDGE_RADIUS; dy <= HARD_EDGE_RADIUS && !nearEdge; dy++)
+                for (int32 dx = -HARD_EDGE_RADIUS; dx <= HARD_EDGE_RADIUS && !nearEdge; dx++)
+                {
+                    const int32 nx = x + dx, ny = y + dy;
+                    if ((nx >= 0) && (ny >= 0) && (nx < W) && (ny < H) && edge[(uint32)(ny * W + nx)])
+                        nearEdge = true;
+                }
+            const uint32 d = pixelDiff(pixelAt(a, x, y, bytes), pixelAt(b, x, y, bytes), bytes);
+            counts.hardPixels++;
+            if (d > tol)
+                counts.hardDiffering++;
+            if (!nearEdge && (d > counts.hardAwayMax))
+                counts.hardAwayMax = d;
+            if (!nearEdge && (d > tol))
+            {
+                counts.mismatches++;
+                if (counts.mismatches <= 5)
+                    cout << "rasterGradient: hard-stop mismatch away from an edge at " << x << "," << y
+                         << " difference " << d << endl;
+            }
+        }
+}
+
+#endif // VISION_FAST_MATH
+
 // Runs one composite through rasterComposite() and the oracle, and compares the buffers.
 void runCase(const cSpec& s, cCounts& counts)
 {
+#if VISION_FAST_MATH
+    const bool hardStops = (s.stopSet >= 3) && (s.stopSet <= 5);
+    if (hardStops && (s.dstFormat == 3))
+    {
+        // A1 destinations are bit packed: the edges are not compared (counted as skipped).
+        counts.skipped++;
+        return;
+    }
+#endif
     cRandom rnd(s.seed);
     const int32 W = (int32)s.dstW;
     const int32 H = (int32)s.dstH;
@@ -920,9 +1035,36 @@ void runCase(const cSpec& s, cCounts& counts)
 
     counts.calls++;
     counts.bytes += dstA.size();
+    // VISION_FAST_MATH: the approximate gradient parameter moves a colour by at most
+    // RASTER_FAST_GRADIENT_MAX_LEVELS (a plain SRC of the gradient, no mask: the colour itself).
+    // Any other operator or mask also combines it with the approximate blend of
+    // rasterCompositePixel, so the composite bound RASTER_FAST_COMPOSITE_MAX_ERROR is added.
+    // A1 destinations are bit packed and keep the exact comparison (format 3).
+    const bool plainSource = (s.op == RASTER_PICT_SRC) && !hasMask;
+    const uint32 tol = (s.dstFormat == 3) ? 0 :
+        fastTolerance(plainSource ? RASTER_FAST_GRADIENT_MAX_LEVELS
+                                  : RASTER_FAST_GRADIENT_MAX_LEVELS + RASTER_FAST_COMPOSITE_MAX_ERROR);
+#if VISION_FAST_MATH
+    if (hardStops)
+    {
+        compareHardStops(dstA, dstB, dstFormat, W, H, tol, counts);
+        return;
+    }
+#endif
     bool same = (dstA.size() == dstB.size());
     for (uint32 i = 0; same && (i < dstA.size()); i++)
-        same = (dstA.at(i) == dstB.at(i));
+    {
+        uint32 a = dstA.at(i), b = dstB.at(i);
+        if (s.dstFormat == 3)
+        {
+            same = (a == b);
+            continue;
+        }
+        uint32 d = (a > b) ? (a - b) : (b - a);
+        if (d > counts.maxDiff)
+            counts.maxDiff = d;
+        same = (d <= tol);
+    }
     if (!same)
     {
         counts.mismatches++;
@@ -1018,6 +1160,16 @@ void gradientSweep(cCounts& counts)
     for (uint32 i = 0; i < 2500; i++)
         runCase(randomSpec(rnd), counts);
 
+    // Spaced stops (set 6) on every gradient kind: the colour error that VISION_FAST_MATH is
+    // allowed is measured on these, with random operators, masks and transforms.
+    for (uint32 i = 0; i < 1500; i++)
+    {
+        cSpec s = randomSpec(rnd);
+        s.srcKind = 4 + rnd.below(3);
+        s.stopSet = 6;
+        runCase(s, counts);
+    }
+
     // Large images: the colour table is used (the call covers at least 40000 pixels).
     for (uint32 kind = 4; kind <= 6; kind++)
         for (uint32 repeat = 0; repeat < 4; repeat++)
@@ -1028,13 +1180,13 @@ void gradientSweep(cCounts& counts)
             s.srcRepeat = repeat;
             s.srcTransform = (repeat == 2) ? 4 : 0;
             s.srcBilinear = 0;
-            s.stopSet = 5 - repeat % 2;
+            s.stopSet = (repeat % 2) ? 2 : 6;
             s.maskKind = (repeat == 1) ? 1 : 0;
             s.maskRepeat = 0;
             s.maskTransform = 0;
             s.dstFormat = 0;
-            s.dstW = 300;
-            s.dstH = 200;
+            s.dstW = 640;
+            s.dstH = 480;
             s.dstPad = 0;
             s.dstBottomUp = (repeat == 3);
             s.clip = (repeat == 0);
@@ -1044,8 +1196,8 @@ void gradientSweep(cCounts& counts)
             s.maskY = 0;
             s.dstX = 0;
             s.dstY = 0;
-            s.opW = 300;
-            s.opH = 200;
+            s.opW = 640;
+            s.opH = 480;
             s.seed = 77 + kind * 10 + repeat;
             runCase(s, counts);
         }
@@ -1168,8 +1320,17 @@ public:
         cCounts counts;
         gradientSweep(counts);
         cout << "rasterGradient: " << counts.calls << " composites compared, " << counts.bytes
-             << " bytes compared, " << counts.mismatches << " mismatches" << endl;
+             << " bytes compared, " << counts.mismatches << " mismatches, max difference "
+             << counts.maxDiff << " level(s), " << counts.skipped << " A1 hard-stop composites skipped"
+             << endl;
         TESTS_ASSERT(counts.mismatches == 0);
+        if (counts.hardPixels != 0)
+        {
+            cout << "rasterGradient: hard stops " << counts.hardPixels << " pixels, " << counts.hardDiffering
+                 << " differing (bound " << HARD_MAX_DIFFERING_PERMILLE << " per mille), largest away from an edge "
+                 << counts.hardAwayMax << " level(s)" << endl;
+            TESTS_ASSERT(counts.hardDiffering * 1000 <= counts.hardPixels * HARD_MAX_DIFFERING_PERMILLE);
+        }
 
         cCounts numeric;
         numericHelpers(numeric);

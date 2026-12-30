@@ -50,7 +50,9 @@
 #include "xStl/stream/ioStream.h"
 #include "Vision/raster/rasterComposite.h"
 #include "Vision/raster/internal/rasterFastMath.h"
+#include "Vision/raster/internal/rasterGradient.h"
 #include "tests.h"
+#include <math.h>
 
 namespace {
 
@@ -114,6 +116,77 @@ void test_mul_exhaustive()
     TESTS_ASSERT(rasterMulUn8(255, 255) == 255);
 }
 
+// Deterministic 64 bit generator (xorshift) for the random inputs of the numeric checks.
+uint64 nextWord(uint64& state)
+{
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    return state;
+}
+
+// A double in [-scale, scale): 53 random bits, signed.
+double randomValue(uint64& state, double scale)
+{
+    uint64 w = nextWord(state);
+    int64 m = (int64)(w >> 11) - ((int64)1 << 52);
+    return ((double)m / (double)((int64)1 << 52)) * scale;
+}
+
+// The gradient numeric helpers: the hardware square root against the exact iteration, and
+// the eight-term arc tangent against the 40-term series, in turns. Measured and asserted
+// only when the approximations are on.
+void test_gradient_helpers()
+{
+    uint64 state = 0x9E3779B97F4A7C15ull;
+    const double TWO_PI = 6.28318530717958647692;
+    double maxRelSqrt = 0.0;
+    double maxTurns = 0.0;
+    const uint32 SAMPLES = 200000;
+    for (uint32 i = 0; i < SAMPLES; i++)
+    {
+        // The radicands of the radial sampler are discriminants: any non-negative value.
+        double v = randomValue(state, 1.0e6);
+        if (v < 0.0)
+            v = -v;
+        double exact = rasterGradientSqrt(v);
+        double fast = rasterGradientSqrtFast(v);
+        if (exact > 0.0)
+        {
+            double rel = fabs(fast - exact) / exact;
+            if (rel > maxRelSqrt)
+                maxRelSqrt = rel;
+        }
+
+        double y = randomValue(state, 4.0);
+        double x = randomValue(state, 4.0);
+        if ((i % 16) == 0)
+            x = 0.0;
+        if ((i % 16) == 1)
+            y = 0.0;
+        double da = fabs(rasterGradientAtan2Fast(y, x) - rasterGradientAtan2(y, x));
+        double turns = da / TWO_PI;
+        if (turns > maxTurns)
+            maxTurns = turns;
+    }
+    // Zero and sign cases: both return 0 at the origin, and the quadrants agree exactly with
+    // the reference.
+    TESTS_ASSERT(rasterGradientSqrtFast(0.0) == 0.0);
+    TESTS_ASSERT(rasterGradientSqrtFast(-1.0) == 0.0);
+    TESTS_ASSERT(rasterGradientAtan2Fast(0.0, 0.0) == 0.0);
+    TESTS_ASSERT(rasterGradientAtan2Fast(1.0, 0.0) > 1.5 && rasterGradientAtan2Fast(1.0, 0.0) < 1.6);
+    // The stream has no floating point output: the measured values are printed scaled.
+    cout << "rasterFastMath: sqrt max relative error " << (uint64)(maxRelSqrt * 1.0e18)
+         << " e-18; atan2 max error " << (uint64)(maxTurns * 1.0e12) << " e-12 turns = "
+         << (uint64)(maxTurns * 65536.0 * 1.0e6) << " e-6 units of t; " << SAMPLES << " samples" << endl;
+    if (EXPECT_FAST)
+    {
+        TESTS_ASSERT(maxRelSqrt <= 1.0e-15);
+        TESTS_ASSERT(maxTurns <= RASTER_FAST_ATAN_MAX_ERROR_TURNS);
+        TESTS_ASSERT(maxTurns * 65536.0 <= RASTER_FAST_ATAN_MAX_ERROR_T);
+    }
+}
+
 class cTestRasterFastMath : public cTestObject
 {
 public:
@@ -122,6 +195,7 @@ public:
         test_setting();
         test_exact_anchors();
         test_mul_exhaustive();
+        test_gradient_helpers();
     }
 
     // Return the name of the module

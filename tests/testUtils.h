@@ -128,6 +128,13 @@ static inline bool nearPixel(uint32 a, uint32 b, uint32 tol)
     return nearPixelDiff(a, b) <= tol;
 }
 
+// Two values (an 8 bit channel or a coverage) that differ by at most tol.
+static inline bool nearValue(uint32 a, uint32 b, uint32 tol)
+{
+    uint32 d = (a > b) ? (a - b) : (b - a);
+    return d <= tol;
+}
+
 // TESTS_ASSERT_NEAR_PIXEL(a, b, tol): nearPixel() as a test assertion (tests.h must be included).
 #define TESTS_ASSERT_NEAR_PIXEL(a, b, tol) TESTS_ASSERT(nearPixel((a), (b), (tol)))
 
