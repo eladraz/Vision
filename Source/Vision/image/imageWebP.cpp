@@ -41,6 +41,8 @@
 #include "Vision/image/internal/imageInput.h"
 #include "Vision/image/internal/imageVP8.h"
 
+#include "xStl/stream/huffman.h"
+
 namespace
 {
     /** @brief Read WebP RIFF chunk fields. */
@@ -59,7 +61,6 @@ namespace
         }
     };
 
-    struct cWebPTree;
     /** @brief Read least-significant-first bits from a bounded WebP stream. */
     class cWebPBits
     {
@@ -69,9 +70,15 @@ namespace
         /** @brief Decode a lossless length or distance prefix. */
         uint prefix(uint code);
         /** @brief Read a Huffman tree from this bitstream. */
-        bool readTree(uint alphabet, cWebPTree& tree);
+        bool readTree(uint alphabet, cHuffman& tree);
         /** @brief Decode a symbol using a Huffman tree. */
-        int decode(const cWebPTree& tree);
+        int decode(const cHuffman& tree);
+        /** @brief Supply one bit in WebP wire order to the shared decoder. */
+        int readHuffmanBit()
+        {
+            int value = (int)read(1);
+            return valid ? value : -1;
+        }
         /** @brief Read up to 24 bits and mark the stream invalid on truncation. */
         uint32 read(uint n)
         {
@@ -89,90 +96,11 @@ namespace
         uint size, bit;
         bool valid;
     };
-    /** @brief Huffman tree for lossless WebP symbols. */
-    struct cWebPTree
+    int cWebPBits::decode(const cHuffman& tree)
     {
-        cArray<int> left, right, symbols;
-        int single;
-        /** @brief Start with no single-symbol shortcut. */
-        cWebPTree() : single(-1) {}
-        /** @brief Build a canonical Huffman tree from code lengths. */
-        bool build(const cArray<uint8>& lens)
-        {
-            uint count[16] = {0}, next[16] = {0}, total = 0, last = 0;
-            for (uint i = 0; i < lens.getSize(); ++i)
-            {
-                if (lens[i] > 15) return false;
-                if (lens[i])
-                {
-                    ++count[lens[i]];
-                    ++total;
-                    last = i;
-                }
-            }
-            if (!total) return false;
-            if (total == 1)
-            {
-                if (lens[last] != 1) return false;
-                single = (int)last;
-                return true;
-            }
-            uint code = 0;
-            for (uint i = 1; i <= 15; ++i)
-            {
-                code = (code + count[i - 1]) << 1;
-                next[i] = code;
-                if (code + count[i] > (1U << i)) return false;
-            }
-            if (code + count[15] != (1U << 15)) return false;
-            left.append(-1);
-            right.append(-1);
-            symbols.append(-1);
-            for (uint i = 0; i < lens.getSize(); ++i)
-                if (lens[i])
-                {
-                    uint len = lens[i], value = next[len]++, node = 0;
-                    for (uint b = len; b > 0; --b)
-                    {
-                        bool one = ((value >> (b - 1)) & 1) != 0;
-                        int child = one ? right[node] : left[node];
-                        if (child < 0)
-                        {
-                            child = (int)left.getSize();
-                            left.append(-1);
-                            right.append(-1);
-                            symbols.append(-1);
-                            if (one)
-                                right[node] = child;
-                            else
-                                left[node] = child;
-                        }
-                        node = (uint)child;
-                        if (b > 1 && symbols[node] >= 0) return false;
-                    }
-                    if (symbols[node] >= 0 || left[node] >= 0 || right[node] >= 0) return false;
-                    symbols[node] = (int)i;
-                }
-            return true;
-        }
-
-    };
-    int cWebPBits::decode(const cWebPTree& tree)
-        {
-            if (tree.single >= 0) return tree.single;
-            uint node = 0;
-            for (uint n = 0; n < 15; ++n)
-            {
-                uint b = read(1);
-                if (!valid) return -1;
-                int v = b ? tree.right[node] : tree.left[node];
-                if (v < 0) return -1;
-                node = (uint)v;
-                if (tree.symbols[node] >= 0) return tree.symbols[node];
-            }
-            return -1;
-        }
-    bool cWebPBits::readTree(uint alphabet, cWebPTree& tree)
+        return tree.decode(*this);
+    }
+    bool cWebPBits::readTree(uint alphabet, cHuffman& tree)
     {
         cArray<uint8> lengths(alphabet);
         for (uint i = 0; i < alphabet; ++i)
@@ -199,8 +127,8 @@ namespace
             uint n = 4 + read(4);
             for (uint i = 0; i < n; ++i)
                 meta[order[i]] = (uint8)read(3);
-            cWebPTree code;
-            if (!valid || !code.build(meta)) return false;
+            cHuffman code;
+            if (!valid || !code.build(meta.getBuffer(), meta.getSize(), cHuffman::CONSTANT)) return false;
             uint max = alphabet;
             if (read(1))
             {
@@ -231,7 +159,7 @@ namespace
                 }
             }
         }
-        return valid && tree.build(lengths);
+        return valid && tree.build(lengths.getBuffer(), lengths.getSize(), cHuffman::CONSTANT);
     }
     uint cWebPBits::prefix(uint code)
     {
@@ -320,13 +248,13 @@ namespace
         /** @brief Huffman trees for one spatial group. */
         struct cWebPGroup
         {
-            cWebPTree trees[5];
+            cHuffman trees[5];
         };
         cArray<cWebPGroup> codeGroups(groups);
         uint cacheSize = cacheBits ? (1U << cacheBits) : 0;
         for (uint g = 0; g < groups; ++g)
         {
-            cWebPTree* trees = codeGroups[g].trees;
+            cHuffman* trees = codeGroups[g].trees;
             if (!bits.readTree(280 + cacheSize, trees[0]) || !bits.readTree(256, trees[1]) ||
                 !bits.readTree(256, trees[2]) || !bits.readTree(256, trees[3]) ||
                 !bits.readTree(40, trees[4]))
@@ -345,7 +273,7 @@ namespace
                 uint x = pos % width, y = pos / width;
                 group = (meta[(y >> metaBits) * metaWidth + (x >> metaBits)] >> 8) & 65535;
             }
-            cWebPTree* trees = codeGroups[group].trees;
+            cHuffman* trees = codeGroups[group].trees;
             int s = bits.decode(trees[0]);
             if (s < 0) return false;
             uint length = 1, offset = 0;

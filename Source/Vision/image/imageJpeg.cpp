@@ -40,6 +40,8 @@
 #include "xStl/utils/move.h"
 #include "Vision/image/internal/imageInput.h"
 
+#include "xStl/stream/huffman.h"
+
 namespace
 {
     const uint8 zig[64] = {0,  1,  8,  16, 9,  2,  3,  10, 17, 24, 32, 25, 18, 11, 4,  5,
@@ -55,19 +57,6 @@ namespace
                              {11585, -9102, -6270, 16069, -11585, -3196, 15137, -13623},
                              {11585, -13623, 6270, 3196, -11585, 16069, -15137, 9102},
                              {11585, -16069, 15137, -13623, 11585, -9102, 6270, -3196}};
-    /** @brief Canonical JPEG Huffman table. */
-    struct cHuffmanTable
-    {
-        uint16 count[17], first[17], offset[17];
-        uint8 value[256];
-        bool valid;
-        /** @brief Start with no assigned codes and an invalid table. */
-        cHuffmanTable() : valid(false)
-        {
-            for (int i = 0; i < 17; i++)
-                count[i] = first[i] = offset[i] = 0;
-        }
-    };
     /** @brief JPEG component geometry, coefficients and sample storage. */
     struct cComponent
     {
@@ -95,7 +84,7 @@ namespace
         uint8 ncomp, mh, mv;
         uint16 quant[4][64];
         bool qvalid[4];
-        cHuffmanTable huff[2][4];
+        cHuffman huff[2][4];
         cComponent c[3];
         uint32 restart;
         int bits;
@@ -161,21 +150,18 @@ namespace
                 v = (v << 1) | bit();
             return v;
         }
-        /** @brief Decode one symbol from Huffman table h. */
-        int symbol(cHuffmanTable& h)
+        friend class ::cHuffman;
+        /** @brief Read one code bit after JPEG byte unstuffing. */
+        int readHuffmanBit()
         {
-            if (!h.valid)
-            {
-                bad = true;
-                return 0;
-            }
-            int code = 0;
-            for (int n = 1; n <= 16; n++)
-            {
-                code = (code << 1) | bit();
-                int d = code - h.first[n];
-                if (d >= 0 && d < h.count[n]) return h.value[h.offset[n] + d];
-            }
+            int value = bit();
+            return bad ? -1 : value;
+        }
+        /** @brief Decode a JPEG symbol and propagate invalid input to the scan. */
+        int symbol(const cHuffman& h)
+        {
+            int value = h.decode(*this);
+            if (value >= 0) return value;
             bad = true;
             return 0;
         }
@@ -437,7 +423,7 @@ namespace
                 if (id != c[i].id || (sel >> 4) > 3 || (sel & 15) > 3) return false;
                 c[i].dc = sel >> 4;
                 c[i].ac = sel & 15;
-                if (!qvalid[c[i].q] || !huff[0][c[i].dc].valid || !huff[1][c[i].ac].valid) return false;
+                if (!qvalid[c[i].q] || !huff[0][c[i].dc].valid() || !huff[1][c[i].ac].valid()) return false;
             }
             if (byte() != 0 || byte() != 63 || byte() != 0 || pos != end || bad) return false;
             return render(out);
@@ -557,21 +543,17 @@ namespace
                         int id = byte(), type = id >> 4;
                         id &= 15;
                         if (type > 1 || id > 3 || end - pos < 16) return false;
-                        cHuffmanTable& h = huff[type][id];
-                        int code = 0, total = 0;
-                        for (int i = 1; i <= 16; i++)
+                        cHuffman& h = huff[type][id];
+                        uint8 counts[16], values[256];
+                        uint total = 0;
+                        for (uint i = 0; i < 16; ++i)
                         {
-                            h.count[i] = byte();
-                            h.first[i] = code;
-                            h.offset[i] = total;
-                            total += h.count[i];
-                            if (code + h.count[i] >= (1 << i)) return false;
-                            code = (code + h.count[i]) << 1;
+                            counts[i] = byte();
+                            total += counts[i];
                         }
-                        if (total > 256 || total > (int)(end - pos)) return false;
-                        for (int i = 0; i < total; i++)
-                            h.value[i] = byte();
-                        h.valid = true;
+                        if (total > 256 || total > end - pos) return false;
+                        for (uint i = 0; i < total; ++i) values[i] = byte();
+                        if (!h.buildOrdered(counts, values, total)) return false;
                     }
                 }
                 else if (m == 0xc0 || m == 0xc2)
