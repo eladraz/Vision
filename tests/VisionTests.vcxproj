@@ -179,6 +179,7 @@
     <ClCompile Include="test_rasterShape.cpp" />
     <ClCompile Include="test_rasterBlit.cpp" />
     <ClCompile Include="test_rasterBlitFast.cpp" />
+    <ClCompile Include="test_rasterBlendFast.cpp" />
     <ClCompile Include="test_rasterFill.cpp" />
     <ClCompile Include="test_rasterFillDiff.cpp" />
     <ClCompile Include="test_rasterComposite.cpp" />

@@ -108,6 +108,7 @@ add_executable(vision_tests
     test_rasterShape.cpp
     test_rasterBlit.cpp
     test_rasterBlitFast.cpp
+    test_rasterBlendFast.cpp
     test_rasterLine.cpp
     test_rasterCodec.cpp
     test_rasterFill.cpp

@@ -48,10 +48,11 @@
  *  4. A gathered row is written back in the destination format. An A1 destination
  *     keeps bit (x & 7) of byte (x >> 3), set when the result alpha is >= 0x80.
  *
- * The blend modes, and a source or mask that overlaps the destination other than at
- * the same position, use the per-pixel loop (compositePixelwise), which visits the
- * pixels in the reference order. A source or mask at the same position as the
- * destination is read a row at a time before the row is written.
+ * The blend modes are composed row by row too (blendRow), with exact shortcuts. A
+ * source or mask that overlaps the destination other than at the same position uses
+ * the per-pixel loop (compositePixelwise), which visits the pixels in the reference
+ * order. A source or mask at the same position as the destination is read a row at a
+ * time before the row is written.
  *
  * The clip list is applied per rectangle: the operation rectangle is clipped by the
  * image bounds, then each clip rectangle is intersected with it.
@@ -197,14 +198,35 @@ void writePixel(cRasterCompImage& dst, uint32 x, uint32 y, uint32 v)
     }
 }
 
-// The blend modes of combine() (defined after the Porter-Duff block).
-uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da);
+// The unit-interval accessors of the blend formulas. The reference one is the formula as
+// written: v / 255.0 for a byte and a / b for a divisor. The fast one (blendRow) reads v / 255.0
+// from a table filled with the same expression, and skips a division by exactly 1.0, which
+// is the identity in IEEE arithmetic. Both give the same bits.
+struct cReferenceUnit
+{
+    double unit(uint32 v) const { return (double)v / 255.0; }
+    double divide(double x, double d) const { return x / d; }
+};
+
+struct cFastUnit
+{
+    const double* units; // units[v] = (double)v / 255.0 for v = 0..255
+    double unit(uint32 v) const { return units[v]; }
+    double divide(double x, double d) const { return (d == 1.0) ? x : x / d; }
+};
+
+// The blend modes of combineBlend() (defined after the Porter-Duff block).
+template <class U>
+uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da,
+                    const U& u);
 
 // The whole pixel: masks, then the four channels. 'mask' is the mask pixel (only
 // read when hasMask). perChannel selects a component-alpha mask. The Porter-Duff
 // operators are computed by rasterKernelCombinePixel(), the arithmetic of the row
-// kernels; the blend modes are computed here.
-uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, bool perChannel)
+// kernels; the blend modes are computed here, by the same formula for any unit accessor.
+template <class U>
+uint32 combineT(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, bool perChannel,
+                const U& u)
 {
     if (op < RASTER_PICT_BLEND_FIRST)
         return rasterKernelCombinePixel(op, s, d, hasMask, mask, perChannel);
@@ -222,7 +244,12 @@ uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, b
         sa[c] = rasterMulUn8(sa0, mc);
         dc[c] = channelOf(d, c);
     }
-    return combineBlend(op, sp, sa, dc, da);
+    return combineBlend(op, sp, sa, dc, da, u);
+}
+
+uint32 combine(RasterPictOp op, uint32 s, uint32 d, bool hasMask, uint32 mask, bool perChannel)
+{
+    return combineT(op, s, d, hasMask, mask, perChannel, cReferenceUnit());
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -396,10 +423,13 @@ void nonSeparableBlend(RasterPictOp op, const double* cb, const double* cs, doub
 }
 
 // The four channels of a blend mode (sp, sa, dc: masked source and destination channels, da: destination alpha).
-uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da)
+// u supplies the byte-to-unit values and the divisions (see cReferenceUnit).
+template <class U>
+uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const uint32* dc, uint32 da,
+                    const U& u)
 {
-    const double ad = (double)da / 255.0;
-    const double as3 = (double)sa[3] / 255.0;
+    const double ad = u.unit(da);
+    const double as3 = u.unit(sa[3]);
     const bool separable = (op < RASTER_PICT_HSL_HUE);
     double colour[3] = { 0.0, 0.0, 0.0 };
     if (!separable)
@@ -408,26 +438,140 @@ uint32 combineBlend(RasterPictOp op, const uint32* sp, const uint32* sa, const u
         double cb[3];
         for (int i = 0; i < 3; i++)
         {
-            cs[i] = (as3 > 0.0) ? clampUnit((double)sp[i] / 255.0 / as3) : 0.0;
-            cb[i] = (ad > 0.0) ? clampUnit((double)dc[i] / 255.0 / ad) : 0.0;
+            cs[i] = (as3 > 0.0) ? clampUnit(u.divide(u.unit(sp[i]), as3)) : 0.0;
+            cb[i] = (ad > 0.0) ? clampUnit(u.divide(u.unit(dc[i]), ad)) : 0.0;
         }
         nonSeparableBlend(op, cb, cs, colour);
     }
     uint32 result = toByte(as3 + ad - as3 * ad) << 24;
     for (uint32 c = 0; c < 3; c++)
     {
-        const double as = separable ? (double)sa[c] / 255.0 : as3;
+        const double as = separable ? u.unit(sa[c]) : as3;
         double b = colour[c];
         if (separable)
         {
-            const double cs = (as > 0.0) ? clampUnit((double)sp[c] / 255.0 / as) : 0.0;
-            const double cb = (ad > 0.0) ? clampUnit((double)dc[c] / 255.0 / ad) : 0.0;
+            const double cs = (as > 0.0) ? clampUnit(u.divide(u.unit(sp[c]), as)) : 0.0;
+            const double cb = (ad > 0.0) ? clampUnit(u.divide(u.unit(dc[c]), ad)) : 0.0;
             b = separableBlend(op, cb, cs);
         }
-        const double v = (double)sp[c] / 255.0 * (1.0 - ad) + (double)dc[c] / 255.0 * (1.0 - as) + as * ad * b;
+        const double v = u.unit(sp[c]) * (1.0 - ad) + u.unit(dc[c]) * (1.0 - as) + as * ad * b;
         result |= toByte(v) << (8 * c);
     }
     return result;
+}
+
+////////////////////////////////////////////////////////////////////////////
+// Blend rows. blendRow() gives the values combine() gives for a row, with three exact
+// shortcuts (each one is enumerated by tests/test_rasterBlendFast.cpp):
+//  - a source pixel of 0 leaves the destination unchanged: its masked source and source
+//    alpha are 0, so each channel is dc/255 (that is dc) and the alpha is da, in any mode.
+//  - a destination pixel of 0 gives the source term in any mode: with dc = 0 and da = 0
+//    every term that has ad vanishes, so each colour channel is sp/255 (that is sp) and the
+//    alpha is as3 (the masked source alpha).
+//  - an opaque pixel (da == 255 and sa == 255 in all four channels) has as = ad = 1, so
+//    each separable colour channel is B(dc/255, sp/255): a function of two bytes. Those
+//    values are a 256 x 256 table built with the same separableBlend() and toByte().
+//    The table is built once a call has seen enough opaque pixels.
+
+// The opaque pixels a call must see before its blend table is built.
+const uint64 BLEND_TABLE_MIN_OPAQUE = 16384;
+
+struct cBlendState
+{
+    RasterPictOp op;
+    uint64 opaqueSeen;
+    bool tableReady;
+    double units[256]; // units[v] = (double)v / 255.0, the reference value of a byte
+    cArray<uint8> table;
+};
+
+// The mask value of channel c: 255 without a mask, the channel of a component mask, else the alpha.
+inline uint32 maskOf(bool hasMask, uint32 m, bool perChannel, uint32 c)
+{
+    if (!hasMask)
+        return 255;
+    return perChannel ? channelOf(m, c) : channelOf(m, 3);
+}
+
+// The source term of combine() for a destination of 0: the masked source channels.
+uint32 sourceTerm(uint32 s, bool hasMask, uint32 m, bool perChannel)
+{
+    uint32 out = 0;
+    for (uint32 c = 0; c < 4; c++)
+        out |= rasterMulUn8(channelOf(s, c), maskOf(hasMask, m, perChannel, c)) << (8 * c);
+    return out;
+}
+
+// tab[dc * 256 + sp] = toByte(B(dc/255, sp/255)) for a separable mode, as combineBlend()
+// with as = ad = 1 (cb = dc/255 / 1.0 and cs = sp/255 / 1.0, both clamped).
+void buildOpaqueBlendTable(RasterPictOp op, cArray<uint8>& tab)
+{
+    tab.changeSize(256 * 256);
+    for (uint32 dc = 0; dc < 256; dc++)
+    {
+        for (uint32 sp = 0; sp < 256; sp++)
+        {
+            const double cb = clampUnit((double)dc / 255.0 / 1.0);
+            const double cs = clampUnit((double)sp / 255.0 / 1.0);
+            tab[dc * 256 + sp] = (uint8)toByte(separableBlend(op, cb, cs));
+        }
+    }
+}
+
+// d[i] = combine(op, s[i], d[i], mask, perChannel) for a row of n pixels. m may be NULL.
+void blendRow(cBlendState& st, uint32* d, const uint32* s, const uint32* m, bool perChannel, uint32 n)
+{
+    const RasterPictOp op = st.op;
+    const bool separable = (op < RASTER_PICT_HSL_HUE);
+    const bool hasMask = (m != NULL);
+    for (uint32 i = 0; i < n; i++)
+    {
+        const uint32 sv = s[i];
+        const uint32 dv = d[i];
+        const uint32 mv = hasMask ? m[i] : 0;
+        if (sv == 0)
+            continue;
+        if (dv == 0)
+        {
+            d[i] = sourceTerm(sv, hasMask, mv, perChannel);
+            continue;
+        }
+        if (separable && (channelOf(dv, 3) == 255))
+        {
+            const uint32 sa0 = channelOf(sv, 3);
+            bool opaque = true;
+            uint32 sp[4];
+            for (uint32 c = 0; c < 4; c++)
+            {
+                const uint32 mc = maskOf(hasMask, mv, perChannel, c);
+                if (rasterMulUn8(sa0, mc) != 255)
+                    opaque = false;
+                sp[c] = rasterMulUn8(channelOf(sv, c), mc);
+            }
+            if (opaque)
+            {
+                if (!st.tableReady)
+                {
+                    st.opaqueSeen++;
+                    if (st.opaqueSeen >= BLEND_TABLE_MIN_OPAQUE)
+                    {
+                        buildOpaqueBlendTable(op, st.table);
+                        st.tableReady = true;
+                    }
+                }
+                if (st.tableReady)
+                {
+                    const uint8* tab = st.table.getBuffer();
+                    uint32 out = 0xFF000000u;
+                    for (uint32 c = 0; c < 3; c++)
+                        out |= (uint32)tab[channelOf(dv, c) * 256 + sp[c]] << (8 * c);
+                    d[i] = out;
+                    continue;
+                }
+            }
+        }
+        d[i] = combineT(op, sv, dv, hasMask, mv, perChannel, cFastUnit{ st.units });
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////
@@ -444,15 +588,11 @@ int64 floorDiv(int64 a, int64 b)
     return q;
 }
 
-// Square root by Newton iteration in double (v >= 0), used by the soft light blend.
+// Square root of the soft light blend: the 80-step Newton iteration, which
+// rasterGradientSqrt() returns with the same bits in fewer steps.
 double sqrtD(double v)
 {
-    if (v <= 0.0)
-        return 0.0;
-    double x = (v > 1.0) ? v : 1.0;
-    for (int i = 0; i < 80; i++)
-        x = 0.5 * (x + v / x);
-    return x;
+    return rasterGradientSqrt(v);
 }
 
 // Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
@@ -1468,7 +1608,7 @@ void rasterComposite(RasterPictOp op,
     const cOverlapKind srcKind = classifyOverlap(src, srcX, srcY, dst, dstX, dstY, area);
     const cOverlapKind maskKind = hasMask ? classifyOverlap(*mask, maskX, maskY, dst, dstX, dstY, area)
                                           : OVERLAP_NONE;
-    if ((op >= RASTER_PICT_BLEND_FIRST) || (srcKind == OVERLAP_OTHER) || (maskKind == OVERLAP_OTHER))
+    if ((srcKind == OVERLAP_OTHER) || (maskKind == OVERLAP_OTHER))
     {
         compositePixelwise(op, src, srcX, srcY, mask, maskX, maskY, dst, dstX, dstY, pieces);
         return;
@@ -1501,6 +1641,12 @@ void rasterComposite(RasterPictOp op,
     const RasterCompFormat dstFormat = dst.getFormat();
     const bool srcSolid = src.isSolid();
     const uint32 solid = src.getSolid();
+    cBlendState blend;
+    blend.op = op;
+    blend.opaqueSeen = 0;
+    blend.tableReady = false;
+    for (uint32 v = 0; v < 256; v++)
+        blend.units[v] = (double)v / 255.0;
 
     for (uint32 k = 0; k < pieces.getSize(); k++)
     {
@@ -1561,7 +1707,23 @@ void rasterComposite(RasterPictOp op,
                 }
             }
 
-            if (srcSolid)
+            if (op >= RASTER_PICT_BLEND_FIRST)
+            {
+                const uint32* srow = NULL;
+                if (srcSolid)
+                {
+                    uint32* s = srcBuf.getBuffer();
+                    for (uint32 i = 0; i < w; i++)
+                        s[i] = solid;
+                    srow = s;
+                }
+                else
+                {
+                    srow = sampledRow(src, sx, sy, w, srcKind == OVERLAP_NONE, srcBuf, srcColours, kernels);
+                }
+                blendRow(blend, d, srow, mrow, perChannel, w);
+            }
+            else if (srcSolid)
             {
                 if (!hasMask && (op == RASTER_PICT_OVER))
                 {
