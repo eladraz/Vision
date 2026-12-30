@@ -69,7 +69,7 @@ namespace
         uint32 size, position, value, range;
 
     public:
-        /** @brief Decode a small prediction mode using neighboring modes. */
+        /** @brief Decode a sub-block prediction mode using neighboring modes. */
         int smallMode(int above, int left);
         /** @brief Decode a non-zero coefficient magnitude. */
         int magnitude(const uint8* probabilities);
@@ -343,10 +343,10 @@ namespace
             }
             cQuantizers& quant = segment[id];
             bool skip = skipProbability >= 0 && control.bit(skipProbability);
-            bool small = !control.bit(145);
+            bool splitModes = !control.bit(145);
             int style = 0;
             uint8 modes[16];
-            if (!small)
+            if (!splitModes)
             {
                 style = control.bit(156) ? 2 + control.bit(128) : control.bit(163);
                 static const uint8 map[4] = {0, 2, 3, 1};
@@ -364,7 +364,7 @@ namespace
             if (!control.valid) return false;
             int32 dc[16] = {};
             bool any = false;
-            if (!small)
+            if (!splitModes)
             {
                 int32 block[16] = {};
                 any = residual(reader, 1, top.nonzero[8], left.nonzero[8], quant.y2, block, skip);
@@ -376,25 +376,25 @@ namespace
                 int n = pixels.side / 4, stride = pixels.stride;
                 int start = plane ? 2 + plane * 2 : 0;
                 uint8* base = pixels.at(x * pixels.side, y * pixels.side);
-                if (plane || !small)
+                if (plane || !splitModes)
                     cVP8Prediction::predictLarge(base, stride, pixels.side, plane ? chroma : style, x > 0, y > 0);
                 // All right-edge subblocks refer to the same top-right samples.
                 uint8 extra[4];
-                if (!plane && small)
+                if (!plane && splitModes)
                     for (int i = 0; i < 4; ++i)
                         extra[i] = base[(x + 1 == cols ? 15 : 16 + i) - stride];
                 for (int v = 0; v < n; ++v)
                     for (int u = 0; u < n; ++u)
                     {
                         uint8* dst = base + 4 * (v * stride + u);
-                        if (!plane && small)
+                        if (!plane && splitModes)
                             cVP8Prediction::predictSmall(dst, stride, modes[v * 4 + u],
                                          u == 3 ? extra : dst - stride + 4);
                         int32 block[16] = {};
-                        if (!plane && !small) block[0] = dc[v * 4 + u];
+                        if (!plane && !splitModes) block[0] = dc[v * 4 + u];
                         bool active = residual(reader,
                                                plane   ? 2
-                                               : small ? 3
+                                               : splitModes ? 3
                                                        : 0,
                                                top.nonzero[start + u], left.nonzero[start + v],
                                                plane ? quant.uv : quant.y, block, skip);
@@ -402,8 +402,8 @@ namespace
                         any |= active;
                     }
             }
-            int level = cVP8FrameValues::bound(quant.level + referenceDelta + (small ? modeDelta : 0), 0, 63);
-            filter[y * cols + x] = level | ((small || any) ? 128 : 0);
+            int level = cVP8FrameValues::bound(quant.level + referenceDelta + (splitModes ? modeDelta : 0), 0, 63);
+            filter[y * cols + x] = level | ((splitModes || any) ? 128 : 0);
             return skip || reader.valid;
         }
 
