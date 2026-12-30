@@ -45,6 +45,7 @@
 #include "Vision/image/imagePng.h"
 #include "Vision/image/imageJpeg.h"
 #include "Vision/image/imageWebP.h"
+#include "Vision/image/imageSvg.h"
 #include "pngFixture.h"
 #include "jpegFixture.h"
 #include "webpFixture.h"
@@ -180,8 +181,77 @@ public:
         TESTS_ASSERT(!cWebPImage::decode(extended, lossless, 2));
     }
 
+    /** @brief Exercise SVG detection, limits, colors, contours and centering. */
+    void checkSvg()
+    {
+        const char svgText[] = "<svg width='8' height='6'><rect x='1' y='1' width='4' height='3' fill='#ff0000'/><rect x='5' y='1' width='2' height='3' fill='#808080'/></svg>";
+        cBuffer svgData;
+        for (uint i = 0; i < sizeof(svgText) - 1; ++i) svgData.append((uint8)svgText[i]);
+        cImage svgImage;
+        TESTS_ASSERT(cWebImage::decode(svgData, svgImage, 48));
+        TESTS_ASSERT(svgImage.imageWidth == 8 && svgImage.imageHeight == 6);
+        TESTS_ASSERT(!svgImage.imageDirection && svgImage.imageBitsPerPixel == 32);
+        cMemoryStream stream(svgData);
+        cSVGImage direct(stream, 48);
+        TESTS_ASSERT(stream.isEOS() && direct.imageWidth == 8 && direct.imageHeight == 6);
+        TESTS_ASSERT(direct.getLine(2)[11] == 255 && direct.getLine(2)[10] == 255);
+        cMemoryStream limited(svgData);
+        TESTS_EXCEPTION(direct.loadSVG(limited, 47));
+        TESTS_ASSERT(direct.imageWidth == 8 && direct.imageHeight == 6);
+        cBuffer oversized(512 * 1024 + 1);
+        cMemoryStream tooLarge(oversized);
+        TESTS_EXCEPTION(direct.loadSVG(tooLarge));
+        TESTS_ASSERT(direct.imageWidth == 8 && direct.imageHeight == 6);
+        color pixel;
+        svgImage.getPixel(2, 2, pixel);
+        TESTS_ASSERT(pixel.red == 255 && pixel.green == 0 && pixel.blue == 0);
+        svgImage.getPixel(5, 2, pixel);
+        TESTS_ASSERT(pixel.red == 128 && pixel.green == 128 && pixel.blue == 128);
+        TESTS_ASSERT(!cWebImage::decode(svgData, svgImage, 47));
+        const char viewSvg[] = "<svg width='8' height='6' viewBox='10 20 100 100'><rect x='10' y='20' width='100' height='100' fill='#00ff00'/></svg>";
+        cBuffer viewData;
+        for (uint i = 0; i < sizeof(viewSvg) - 1; ++i) viewData.append((uint8)viewSvg[i]);
+        cImage viewImage;
+        TESTS_ASSERT(cWebImage::decode(viewData, viewImage, 48));
+        TESTS_ASSERT(viewImage.imageWidth == 8 && viewImage.imageHeight == 6);
+        viewImage.getPixel(2, 2, pixel);
+        TESTS_ASSERT(pixel.red == 0 && pixel.green == 255 && pixel.blue == 0);
+        const char paths[] = "<svg width='24' height='20' viewBox='0 0 12 10'>"
+            "<path fill='#ff0000' fill-rule='evenodd' d='M1,1 H9 V9 H1 Z m2 2 h4 v4 h-4z'/>"
+            "<path fill='#0000ff' d='M9.5 1 12 1 L12 9 9.5 9z'/>"
+            "<path d='M0 0 L12 0 L12 10 Q invalid'/><path fill='none' d='M0 0H12V10H0Z'/></svg>";
+        cBuffer pathData;
+        for (uint i = 0; i < sizeof(paths) - 1; ++i) pathData.append((uint8)paths[i]);
+        cImage pathsImage;
+        TESTS_ASSERT(cWebImage::decode(pathData, pathsImage, 480));
+        pathsImage.getPixel(4, 4, pixel);
+        TESTS_ASSERT(pixel.red == 255 && pixel.green == 0 && pixel.blue == 0);
+        pathsImage.getPixel(10, 10, pixel);
+        TESTS_ASSERT(pixel.red == 255 && pixel.green == 255 && pixel.blue == 255);
+        pathsImage.getPixel(21, 12, pixel);
+        TESTS_ASSERT(pixel.red == 0 && pixel.green == 0 && pixel.blue == 255);
+        const char extremeSvg[] = "<svg width='4' height='4'><rect x='1000000' y='-1000000' width='1000000' height='1000000'/></svg>";
+        cBuffer extremeData;
+        for (uint i = 0; i < sizeof(extremeSvg) - 1; ++i) extremeData.append((uint8)extremeSvg[i]);
+        TESTS_ASSERT(cWebImage::decode(extremeData, svgImage, 16));
+        const char badSvg[] = "<svg width='4' height='4' viewBox='0 0 999999999999 4'></svg>";
+        cBuffer badData;
+        for (uint i = 0; i < sizeof(badSvg) - 1; ++i) badData.append((uint8)badSvg[i]);
+        TESTS_ASSERT(!cWebImage::decode(badData, svgImage, 16));
+        const char truncatedSvg[] = "<svg width='4' height='4'><rect x='0'";
+        cBuffer truncatedData;
+        for (uint i = 0; i < sizeof(truncatedSvg) - 1; ++i) truncatedData.append((uint8)truncatedSvg[i]);
+        TESTS_ASSERT(!cWebImage::decode(truncatedData, svgImage, 16));
+        TESTS_ASSERT(svgImage.imageWidth == 4 && svgImage.imageHeight == 4);
+        const char html[] = "<html><svg width='4' height='4'></svg></html>";
+        const char fake[] = "<svg-other width='4' height='4'></svg>";
+        TESTS_ASSERT(!cWebImage::decode(cBuffer((const uint8*)html, sizeof(html)-1), svgImage, 16));
+        TESTS_ASSERT(!cWebImage::decode(cBuffer((const uint8*)fake, sizeof(fake)-1), svgImage, 16));
+    }
+
     virtual void test()
     {
+        checkSvg();
         checkStreams();
         checkFilters();
         const uint8 rgba[] = {255, 0, 0, 255, 0, 0, 255, 128};

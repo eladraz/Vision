@@ -41,6 +41,7 @@
 #include "Vision/image/imageJpeg.h"
 #include "Vision/image/imageWebP.h"
 #include "Vision/image/imageGif.h"
+#include "Vision/image/imageSvg.h"
 #include "xStl/utils/move.h"
 
 void cWebImage::flatten(cImage& image)
@@ -75,6 +76,8 @@ bool cWebImage::decode(const cBuffer& encoded, cImage& output, uint32 maxPixels)
         else if (p[0] == 'G' && p[1] == 'I' && p[2] == 'F' && p[3] == '8' &&
                  (p[4] == '7' || p[4] == '9') && p[5] == 'a')
             success = cGIFImage::decode(encoded, decoded, maxPixels);
+        else if (p[0] == '<' || p[0] <= ' ')
+            success = cSVGImage::decode(encoded, decoded, maxPixels);
         if (!success) return false;
         flatten(decoded);
         output.createNewImage(decoded.imageWidth, decoded.imageHeight, 32, 4, false);

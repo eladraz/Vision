@@ -101,8 +101,15 @@ BSD 3-clause, see [LICENSE](LICENSE).
 
 Both CMake builds enable `VISION_WEB_IMAGES` by default. Set it to OFF in
 both to omit the web decoders. The decoders
-and fixtures are self-contained. PNG and compressed fonts share Vision's
-DEFLATE implementation.
+and fixtures use the sibling xStl library for DEFLATE and Huffman decoding.
+
+`cSVGImage` accepts a finite input stream or a complete buffer. The shared
+`cWebImage::decode` entry point also recognizes standalone SVG. The static
+reader paints solid rectangles, ellipses, circles and straight-line paths
+over white using Vision's rasterizer. It accepts ASCII markup up to 512 KiB,
+256 elements and 2048 pixels per side, subject to the caller's pixel limit.
+It does not execute scripts, fetch external resources or implement SVG text,
+strokes, curves or animation.
 
 ```sh
 cmake -S . -B build -DVISION_WEB_IMAGES=ON -DCMAKE_BUILD_TYPE=Release

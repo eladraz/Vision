@@ -80,6 +80,9 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageWebP.cpp">
       <Filter>Source Files\Vision\image</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageSvg.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageVP8.cpp">
       <Filter>Source Files\Vision\image</Filter>
     </ClCompile>
@@ -217,6 +220,9 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageWebP.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSvg.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
@@ -300,6 +306,9 @@
       <Filter>Source Files\Vision</Filter>
     </ClCompile>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageInput.h">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\svgPath.h">
       <Filter>Source Files\Vision\image</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageVP8.h">

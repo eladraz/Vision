@@ -55,12 +55,13 @@ public:
      * @param stream Source positioned at the image.
      * @param output Image to receive the decoded pixels.
      * @param maxPixels Maximum permitted number of pixels.
+     * @param limit Maximum encoded byte count for the codec.
      * @throws cException If input is invalid, too large, or stalls.
      */
     template<class T>
-    static void load(basicInput& stream, T& output, uint32 maxPixels)
+    static void load(basicInput& stream, T& output, uint32 maxPixels, uint32 limit = 16 * 1024 * 1024)
     {
-        const uint32 limit = 16 * 1024 * 1024;
+        if (limit > 16 * 1024 * 1024) limit = 16 * 1024 * 1024;
         cBuffer encoded;
         encoded.setPageSize(65536);
         while (!stream.isEOS())

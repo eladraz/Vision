@@ -168,6 +168,7 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imagePng.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageJpeg.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageWebP.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageSvg.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageVP8.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterDraw.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterRegion.cpp" />
@@ -222,6 +223,7 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imagePng.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageJpeg.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageWebP.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSvg.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageSpec.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRegion.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterShape.h" />
@@ -264,6 +266,7 @@
   <ItemGroup>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\inflate.cpp" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageInput.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\svgPath.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\imageVP8.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Filter.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\internal\vp8Predict.h" />
