@@ -32,7 +32,8 @@
 /*
  * fontBuiltin.cpp
  *
- * The built-in font: a 5x7 bitmap font for the printable ASCII range,
+ * The built-in font: a 5x7 bitmap font for the printable ASCII range and
+ * the Latin-1 degree, plus-minus, multiplication and division signs,
  * drawn for this engine (not taken from any other font). It is always
  * available, so createFont never fails on a machine without X fonts. Each row
  * byte holds the five pixels in bits 7..3, the leftmost pixel in bit 7.
@@ -158,6 +159,16 @@ static const uint8 kDescenderRows[5][9] =
     { 0x00, 0x00, 0x88, 0x88, 0x88, 0x88, 0x78, 0x08, 0x70 }, // y
 };
 
+// The Latin-1 signs of the built-in font, seven rows each
+static const uint32 kSignCodes[] = { 0xB0, 0xB1, 0xD7, 0xF7 };     // degree, plus-minus, multiply, divide
+static const uint8 kSignRows[4][7] =
+{
+    { 0x60, 0x90, 0x90, 0x60, 0x00, 0x00, 0x00 }, // 176
+    { 0x20, 0x20, 0xF8, 0x20, 0x20, 0x00, 0xF8 }, // 177
+    { 0x00, 0x88, 0x50, 0x20, 0x50, 0x88, 0x00 }, // 215
+    { 0x00, 0x20, 0x00, 0xF8, 0x00, 0x20, 0x00 }, // 247
+};
+
 static void setProperty(cBitmapFont& out, const char* name, int32 value)
 {
     out.setIntProperty(cString(name), value);
@@ -192,5 +203,7 @@ void visionBuiltinFont(cBitmapFont& out)
         else
             out.addGlyph(code, 6, 5, 7, 0, 0, rows);
     }
+    for (uint32 i = 0; i < sizeof(kSignCodes) / sizeof(kSignCodes[0]); i++)
+        out.addGlyph(kSignCodes[i], 6, 5, 7, 0, 0, kSignRows[i]);
     out.finish();
 }

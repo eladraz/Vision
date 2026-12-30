@@ -166,7 +166,7 @@ static void test_builtinAndFiles()
     TESTS_ASSERT(catalog.addBuiltin() == first && catalog.getCount() == 1);
     TESTS_ASSERT(catalog.getEntry(first).isBuiltin && catalog.getEntry(first).family == cString("vision-builtin"));
     cSmartPtr<cBitmapFont> strike = catalog.loadStrike(first);
-    TESTS_ASSERT(strike->getGlyphCount() == 95);
+    TESTS_ASSERT(strike->getGlyphCount() == 99);
     TESTS_EXCEPTION(catalog.getEntry(7));
 
     uint32 file = catalog.addFontFile(cString("data/vtest.bdf"));

@@ -142,13 +142,13 @@ static void test_builtinFont()
 {
     cSmartPtr<cBitmapFont> strike(new cBitmapFont());
     visionBuiltinFont(*strike);
-    TESTS_ASSERT(strike->getGlyphCount() == 95);
+    TESTS_ASSERT(strike->getGlyphCount() == 99);
     cSmartPtr<cRasterFont> font = cRasterFont::create(strike, RASTER_SYNTH_NONE,
                                                       XSTL_STRING("Vision Builtin"), RASTER_FF_MODERN);
     const cFontMetrics& m = font->getMetrics();
     TESTS_ASSERT(m.tmHeight == 9 && m.tmAscent == 7 && m.tmDescent == 2 && m.tmInternalLeading == 0);
     TESTS_ASSERT(m.tmAveCharWidth == 6 && m.tmMaxCharWidth == 6);
-    TESTS_ASSERT(m.tmFirstChar == 32 && m.tmLastChar == 126 && m.tmDefaultChar == 63);
+    TESTS_ASSERT(m.tmFirstChar == 32 && m.tmLastChar == 247 && m.tmDefaultChar == 63);
     TESTS_ASSERT(m.tmPitchAndFamily == 0x30);
 
     // "Hello" is five advances of 6.
