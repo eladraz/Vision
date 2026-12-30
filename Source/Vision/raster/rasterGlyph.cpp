@@ -39,13 +39,24 @@
  * either one by one (direct) or through one accumulated mask (maskFormat given). All
  * the pixel arithmetic is rasterComposite()'s.
  *
+ * The lean path (rasterGlyphFastPathEnable) does the same placements with the same row
+ * kernels, without the per-placement setup of rasterComposite(): one set of rows per call,
+ * the clip pieces taken as rasterComposite() takes them. It covers a solid OVER of an A8 or
+ * A1 glyph onto an aligned A8R8G8B8 destination, and the accumulation of A8, A1 or ARGB
+ * glyphs into an A8 or A1 mask. Every other case is the full path.
+ *
  * Author: Elad Raz <e@eladraz.com>
  */
 
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterGlyph.h"
+#include "Vision/raster/internal/rasterKernels.h"
+#include "Vision/raster/internal/rasterInternal.h"
 
 namespace {
+
+// The lean glyph path (rasterGlyphFastPathEnable). On by default.
+bool gGlyphFastPath = true;
 
 // The packed bytes of one row of 'width' pixels in 'format' (0 for other formats).
 uint32 packedRowBytes(RasterCompFormat format, uint32 width)
@@ -96,7 +107,138 @@ cRasterRect placementRect(const cPlacement& p)
                        p.top + (int32)p.glyph->getHeight());
 }
 
+// The rows of the lean path. Allocated once per call and reused by every placement.
+struct cLeanRows
+{
+    cArray<uint32> src;
+    cArray<uint32> dst;
+    cArray<uint8> alpha;
+    cArray<cRasterRect> pieces;
+};
+
+bool hostLittleEndian()
+{
+    const uint32 one = 1;
+    return *(const uint8*)&one == 1;
+}
+
+// The lean path for a solid OVER of a glyph onto an A8R8G8B8 destination, one placement:
+// the clip pieces in order (as rasterComposite() takes them), each row composed in place
+// with overMaskSolidRow(), the kernel the full path uses for the same case. An A8 glyph is
+// its own alpha row; an A1 glyph is expanded to alpha bytes (0 or 255, as expandA1Row()).
+void compositeSolidPlacement(cRasterCompImage& dst, uint32 solid, const cPlacement& p,
+                             cLeanRows& rows, const cRasterKernels& kernels)
+{
+    cRasterRect area = placementRect(p);
+    if (!area.intersect(cRasterRect(0, 0, (int32)dst.getWidth(), (int32)dst.getHeight())))
+        return;
+    rows.pieces.changeSize(0);
+    if (dst.hasClip())
+    {
+        const cArray<cRasterRect>& clip = dst.getClip();
+        for (uint32 i = 0; i < clip.getSize(); i++)
+        {
+            cRasterRect piece = clip[i];
+            if (piece.intersect(area))
+                rows.pieces.append(piece);
+        }
+    }
+    else
+    {
+        rows.pieces.append(area);
+    }
+    const cRasterGlyph& glyph = *p.glyph;
+    const uint32 gstride = glyph.getStride();
+    const uint8* gbits = glyph.getBits();
+    for (uint32 k = 0; k < rows.pieces.getSize(); k++)
+    {
+        const cRasterRect part = rows.pieces[k];
+        const uint32 w = (uint32)(part.right - part.left);
+        if (w == 0)
+            continue;
+        uint8* alpha = rows.alpha.getBuffer();
+        for (int32 y = part.top; y < part.bottom; y++)
+        {
+            const uint8* grow = gbits + (uint64)gstride * (uint32)(y - p.top);
+            const uint8* mask = NULL;
+            if (p.format == RASTER_COMP_A8)
+            {
+                mask = grow + (part.left - p.left);
+            }
+            else
+            {
+                const uint32 first = (uint32)(part.left - p.left);
+                for (uint32 i = 0; i < w; i++)
+                {
+                    const uint32 bit = first + i;
+                    alpha[i] = ((grow[bit >> 3] >> (bit & 7)) & 1) ? 0xFF : 0;
+                }
+                mask = alpha;
+            }
+            uint32* d = (uint32*)(dst.getBits() + (int64)y * dst.getStride() + 4 * (int64)part.left);
+            kernels.overMaskSolidRow(d, solid, mask, w);
+        }
+    }
+}
+
+// The lean path for one glyph added into an A8 or A1 accumulated mask: the rows are
+// expanded into the reused rows, composed with the ADD kernel and packed back, which is the
+// full path's arithmetic for the same placement (rasterComposite() with ADD, no mask).
+// ox, oy: the placement origin in the accumulated mask.
+void accumulateGlyph(cRasterCompImage& acc, const cPlacement& p, int32 ox, int32 oy,
+                     cLeanRows& rows, const cRasterKernels& kernels)
+{
+    const cRasterGlyph& glyph = *p.glyph;
+    const uint32 w = glyph.getWidth();
+    const uint32 h = glyph.getHeight();
+    const uint32 gstride = glyph.getStride();
+    const uint8* gbits = glyph.getBits();
+    const bool a1 = (acc.getFormat() == RASTER_COMP_A1);
+    const int32 astride = acc.getStride();
+    uint8* abits = acc.getBits();
+    for (uint32 y = 0; y < h; y++)
+    {
+        const uint8* grow = gbits + (uint64)gstride * y;
+        uint32* s = rows.src.getBuffer();
+        switch (p.format)
+        {
+        case RASTER_COMP_A8:
+            kernels.expandA8Row(s, grow, w);
+            break;
+        case RASTER_COMP_A1:
+            kernels.expandA1Row(s, grow, 0, w);
+            break;
+        default:
+            for (uint32 i = 0; i < w; i++)
+            {
+                const uint8* q = grow + 4 * (uint64)i;
+                s[i] = (uint32)q[0] | ((uint32)q[1] << 8) | ((uint32)q[2] << 16) | ((uint32)q[3] << 24);
+            }
+            break;
+        }
+        uint8* arow = abits + (int64)(oy + (int32)y) * astride;
+        uint32* d = rows.dst.getBuffer();
+        if (a1)
+        {
+            kernels.expandA1Row(d, arow + (ox >> 3), (uint32)(ox & 7), w);
+            kernels.composeRow(RASTER_PICT_ADD, d, s, NULL, false, w);
+            kernels.packA1Row(arow + (ox >> 3), (uint32)(ox & 7), d, w);
+        }
+        else
+        {
+            kernels.expandA8Row(d, arow + ox, w);
+            kernels.composeRow(RASTER_PICT_ADD, d, s, NULL, false, w);
+            kernels.packA8Row(arow + ox, d, w);
+        }
+    }
+}
+
 } // namespace
+
+void rasterGlyphFastPathEnable(bool enable)
+{
+    gGlyphFastPath = enable;
+}
 
 ////////////////////////////////////////////////////////////////////////////
 // cRasterGlyph
@@ -250,12 +392,32 @@ uint32 rasterCompositeGlyphs(RasterPictOp op,
         }
     }
 
-    // Pass 2a: direct. Each glyph is its own mask, composited in order.
+    // Pass 2a: direct. Each glyph is its own mask, composited in order. The lean path takes
+    // a solid OVER onto an aligned A8R8G8B8 destination, for the A8 and A1 glyphs.
     if (maskFormat == NULL)
     {
+        const bool lean = gGlyphFastPath && (op == RASTER_PICT_OVER) && src.isSolid() &&
+                          (dst.getFormat() == RASTER_COMP_A8R8G8B8) && hostLittleEndian() &&
+                          (dst.getBits() != NULL) && (((uint64)dst.getBits() & 3) == 0) &&
+                          ((dst.getStride() & 3) == 0);
+        cLeanRows rows;
+        const cRasterKernels& kernels = rasterKernels();
+        if (lean)
+        {
+            uint32 maxWidth = 0;
+            for (uint32 k = 0; k < placements.getSize(); k++)
+                if (placements[k].glyph->getWidth() > maxWidth)
+                    maxWidth = placements[k].glyph->getWidth();
+            rows.alpha.changeSize(maxWidth);
+        }
         for (uint32 k = 0; k < placements.getSize(); k++)
         {
             const cPlacement& p = placements[k];
+            if (lean && (p.format != RASTER_COMP_A8R8G8B8))
+            {
+                compositeSolidPlacement(dst, src.getSolid(), p, rows, kernels);
+                continue;
+            }
             const bool argb = (p.format == RASTER_COMP_A8R8G8B8);
             cRasterCompImage mask = glyphImage(*p.glyph, p.format, argb);
             rasterComposite(op, src, srcX - dstX + p.left, srcY - dstY + p.top,
@@ -289,13 +451,33 @@ uint32 rasterCompositeGlyphs(RasterPictOp op,
     cRasterCompImage accumulated = cRasterCompImage::makeImage(bits, width, height,
                                                                (int32)stride, format,
                                                                RASTER_COMP_REPEAT_NONE);
-    for (uint32 k = 0; k < placements.getSize(); k++)
+    if (gGlyphFastPath && ((format == RASTER_COMP_A8) || (format == RASTER_COMP_A1)))
     {
-        const cPlacement& p = placements[k];
-        cRasterCompImage glyph = glyphImage(*p.glyph, p.format, false);
-        rasterComposite(RASTER_PICT_ADD, glyph, 0, 0, NULL, 0, 0,
-                        accumulated, p.left - area.left, p.top - area.top,
-                        p.glyph->getWidth(), p.glyph->getHeight());
+        // The lean path: one set of rows for the whole call.
+        cLeanRows rows;
+        uint32 maxWidth = 0;
+        for (uint32 k = 0; k < placements.getSize(); k++)
+            if (placements[k].glyph->getWidth() > maxWidth)
+                maxWidth = placements[k].glyph->getWidth();
+        rows.src.changeSize(maxWidth);
+        rows.dst.changeSize(maxWidth);
+        const cRasterKernels& kernels = rasterKernels();
+        for (uint32 k = 0; k < placements.getSize(); k++)
+        {
+            const cPlacement& p = placements[k];
+            accumulateGlyph(accumulated, p, p.left - area.left, p.top - area.top, rows, kernels);
+        }
+    }
+    else
+    {
+        for (uint32 k = 0; k < placements.getSize(); k++)
+        {
+            const cPlacement& p = placements[k];
+            cRasterCompImage glyph = glyphImage(*p.glyph, p.format, false);
+            rasterComposite(RASTER_PICT_ADD, glyph, 0, 0, NULL, 0, 0,
+                            accumulated, p.left - area.left, p.top - area.top,
+                            p.glyph->getWidth(), p.glyph->getHeight());
+        }
     }
 
     // Component alpha only when the mask is ARGB and every glyph has its own channels.

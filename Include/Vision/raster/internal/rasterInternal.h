@@ -164,4 +164,11 @@ void rasterFillPixels(uint8* row, uint32 x0, uint32 n, uint32 value, uint32 bpp)
  */
 void rasterBlitFastPathEnable(bool enable);
 
+/*
+ * Test hook: enables (default) or disables the lean glyph path of rasterGlyph.cpp. When
+ * disabled every placement runs rasterComposite() with its full setup, the reference of the
+ * tests.
+ */
+void rasterGlyphFastPathEnable(bool enable);
+
 #endif // __TBA_STL_VISION_RASTER_RASTERINTERNAL_H
