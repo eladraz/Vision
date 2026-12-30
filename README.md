@@ -47,6 +47,52 @@ image.getPixel(10, 20, pixel);   // pixel.red, pixel.green, pixel.blue
 image.resize(image.imageWidth / 2, image.imageHeight / 2);
 ```
 
+Fast math
+=========
+`VISION_FAST_MATH` (CMake option, ON by default) lets the raster engine use approximate
+arithmetic where it is much cheaper than the exact formula:
+
+* Blending and compositing: the product of two 8-bit values is `(a * b + 255) >> 8`, not the
+  exact rounded quotient.
+* Gradients: the colour of a gradient is interpolated with approximate arithmetic, and the
+  angle of a conical gradient uses an arc tangent series of eight terms.
+
+With the option on, the compiler may also fuse multiply-add operations.
+
+The bounds are the constants of `Include/Vision/raster/internal/rasterFastMath.h`:
+
+| Approximation | Bound (per channel, levels of 255) |
+|---------------|------------------------------------|
+| Product of two 8-bit values | `RASTER_FAST_MUL_MAX_ERROR` = 1 |
+| Gradient colour (stops at least `RASTER_FAST_GRADIENT_MIN_SPAN` = 128 apart) | `RASTER_FAST_GRADIENT_MAX_LEVELS` = 2 |
+| Gradient parameter | `RASTER_FAST_ATAN_MAX_ERROR_T` = 0.0002 (16.16 units) |
+| Porter-Duff composite | `RASTER_FAST_COMPOSITE_MAX_ERROR` = 4 |
+
+The bounds are upper limits. Measured with the benchmark in `tests/bench_raster.cpp` (53 fixed
+scenes), 21 scenes differ from the exact build on x86-64 and arm64 alike, by at most 2 levels
+per channel: the Porter-Duff composites (OVER, IN, OUT, ATOP, XOR and their reverse forms,
+SATURATE, over a solid, image or masked source), the gradients, the trapezoid composite and the
+A8 glyphs. In those scenes about 35% to 95% of the pixels differ, most of them by one level.
+On arm64 seven blend modes (colour dodge, colour burn, soft light, hue, saturation, colour and
+luminosity) also differ, by one level in fewer than 0.01% of the pixels, because of fused
+multiply-add. The other scenes are bit-identical.
+
+Consumers that need pixel-exact output must build the library and the tests with
+`VISION_FAST_MATH` OFF. The exact build gives the same bits on x86-64 and arm64 (checked with
+the benchmark checksums):
+
+```sh
+cmake -S . -B build -DVISION_FAST_MATH=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+cmake -S tests -B tests/build -DVISION_FAST_MATH=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build tests/build -j
+```
+
+With the Visual Studio solution, pass `/p:VisionFastMath=false` to msbuild.
+
+The tests project has its own `VISION_FAST_MATH` option, which must have the same value as the
+library's: `test_rasterFastMath` fails when the two disagree.
+
 License
 =======
 BSD 3-clause, see [LICENSE](LICENSE).

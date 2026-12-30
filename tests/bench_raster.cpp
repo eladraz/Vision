@@ -39,10 +39,18 @@
  * hash of the destination rows after one execution from the prepared state, which
  * shows that an optimization keeps the output bit-identical.
  *
- * Usage: vision_bench [--list] [--quick] [name ...]
- *   --list   print the scene names and exit
- *   --quick  one timed run after the warm-up (instead of five)
- *   name     run only the scenes with this name (may be repeated)
+ * Usage: vision_bench [--list] [--quick] [--dump DIR | --compare DIR] [name ...]
+ *   --list         print the scene names and exit
+ *   --quick        one timed run after the warm-up (instead of five)
+ *   --dump DIR     write the destination pixels of each scene to DIR/<name>.raw
+ *                  (DIR must exist); no timing
+ *   --compare DIR  render each scene and compare it with DIR/<name>.raw: the largest
+ *                  channel error and the share of differing pixels are printed, and
+ *                  the exit status is 1 when a scene exceeds its tolerance (kTolerances)
+ *   name           run only the scenes with this name (may be repeated)
+ *
+ * The approximate build (VISION_FAST_MATH=ON) is checked against the exact one: dump
+ * with -DVISION_FAST_MATH=OFF, then compare with the default build.
  *
  * Every scene is prepared (untimed), run once to warm up, then timed; the best of
  * the timed runs is printed in milliseconds with the checksum.
@@ -57,6 +65,7 @@
 #include "xStl/data/string.h"
 #include "xStl/except/exception.h"
 #include "xStl/stream/ioStream.h"
+#include "xStl/stream/fileStream.h"
 #include "Vision/raster/rasterTypes.h"
 #include "Vision/raster/rasterSurface.h"
 #include "Vision/raster/rasterBlit.h"
@@ -119,15 +128,42 @@ int32 fixedAt(int32 pixel, uint32 fraction)
     return pixel * 65536 + (int32)fraction;
 }
 
+// The destination of a scene after execute(): its size, bytes per pixel and the pixel
+// bytes as packed rows (no row padding).
+struct cDestination
+{
+    uint32 width;
+    uint32 height;
+    uint32 bpp;
+    cArray<uint8> bytes;
+
+    void reset(uint32 w, uint32 h, uint32 bytesPerPixel)
+    {
+        width = w;
+        height = h;
+        bpp = bytesPerPixel;
+        bytes.changeSize(w * h * bytesPerPixel);
+    }
+};
+
 // A benchmark scene. prepare() restores the starting state (not timed), execute()
-// is the timed work, checksum() hashes the destination rows.
+// is the timed work, readout() copies the destination out.
 class cScene
 {
 public:
     virtual ~cScene() {}
     virtual void prepare() = 0;
     virtual void execute() = 0;
-    virtual uint32 checksum() const = 0;
+    virtual void readout(cDestination& dest) const = 0;
+
+    uint32 checksum() const
+    {
+        cDestination dest;
+        readout(dest);
+        uint32 hash = kFnvOffset;
+        hashBytes(hash, dest.bytes.getBuffer(), dest.bytes.getSize());
+        return hash;
+    }
 };
 
 // A 32 bit A8R8G8B8 destination in a byte buffer, restored from a copy of its start.
@@ -151,11 +187,10 @@ public:
 
     cRasterCompImage& view() { return m_view; }
 
-    uint32 checksum() const
+    void readout(cDestination& dest) const
     {
-        uint32 hash = kFnvOffset;
-        hashBytes(hash, m_bytes.getBuffer(), 4 * m_w * m_h);
-        return hash;
+        dest.reset(m_w, m_h, 4);
+        cOS::memcpy(dest.bytes.getBuffer(), m_bytes.getBuffer(), 4 * m_w * m_h);
     }
 
 private:
@@ -185,12 +220,11 @@ public:
 
     cRasterCompImage& view() { return m_view; }
 
-    uint32 checksum() const
+    void readout(cDestination& dest) const
     {
-        uint32 hash = kFnvOffset;
+        dest.reset(m_w, m_h, 1);
         for (uint32 y = 0; y < m_h; y++)
-            hashBytes(hash, m_bytes.getBuffer() + y * m_stride, m_w);
-        return hash;
+            cOS::memcpy(dest.bytes.getBuffer() + y * m_w, m_bytes.getBuffer() + y * m_stride, m_w);
     }
 
 private:
@@ -218,13 +252,15 @@ public:
         cOS::memcpy(m_surface.bits(), m_init.getBuffer(), m_surface.getBufferSize());
     }
 
-    uint32 checksum() const
+    // The surface holds 8 bit (palette indices) or 32 bit pixels only.
+    void readout(cDestination& dest) const
     {
-        uint32 hash = kFnvOffset;
-        uint32 rowBytes = (m_surface.getWidth() * m_surface.getBitsPerPixel() + 7) / 8;
-        for (uint32 y = 0; y < m_surface.getHeight(); y++)
-            hashBytes(hash, m_surface.rowPtr(y), rowBytes);
-        return hash;
+        uint32 bpp = m_surface.getBitsPerPixel() / 8;
+        uint32 w = m_surface.getWidth();
+        uint32 h = m_surface.getHeight();
+        dest.reset(w, h, bpp);
+        for (uint32 y = 0; y < h; y++)
+            cOS::memcpy(dest.bytes.getBuffer() + y * w * bpp, m_surface.rowPtr(y), w * bpp);
     }
 
     cRasterSurface m_surface;
@@ -286,7 +322,7 @@ public:
                         m_dst.view(), 0, 0, m_w, m_h);
     }
 
-    virtual uint32 checksum() const { return m_dst.checksum(); }
+    virtual void readout(cDestination& dest) const { m_dst.readout(dest); }
 
 private:
     void makeSource(uint32 src)
@@ -403,7 +439,7 @@ public:
                                        RASTER_FLOODFILLSURFACE));
     }
 
-    virtual uint32 checksum() const { return m_target.checksum(); }
+    virtual void readout(cDestination& dest) const { m_target.readout(dest); }
 
 private:
     cSurfaceTarget m_target;
@@ -446,7 +482,7 @@ public:
                                  m_src.m_surface, 0, 0, m_rop);
     }
 
-    virtual uint32 checksum() const { return m_dst.checksum(); }
+    virtual void readout(cDestination& dest) const { m_dst.readout(dest); }
 
 private:
     uint32 m_rop;
@@ -527,7 +563,7 @@ public:
             rasterAddTrapezoids(m_mask.view(), 0, 0, m_traps.getBuffer(), m_traps.getSize());
     }
 
-    virtual uint32 checksum() const { return m_mask.checksum(); }
+    virtual void readout(cDestination& dest) const { m_mask.readout(dest); }
 
 private:
     bool m_triangles;
@@ -555,7 +591,7 @@ public:
                                   m_traps.getBuffer(), m_traps.getSize());
     }
 
-    virtual uint32 checksum() const { return m_dst.checksum(); }
+    virtual void readout(cDestination& dest) const { m_dst.readout(dest); }
 
 private:
     uint32 m_seed;
@@ -604,7 +640,7 @@ public:
         BENCH_CHECK(drawn == 2048);
     }
 
-    virtual uint32 checksum() const { return m_dst.checksum(); }
+    virtual void readout(cDestination& dest) const { m_dst.readout(dest); }
 
 private:
     uint32 m_seed;
@@ -790,6 +826,196 @@ void printChecksum(uint32 value)
     cout << text;
 }
 
+// The tolerance of a scene in --compare: the largest channel error (levels, 0..255) and
+// the share of differing pixels in parts per million. A scene that is not listed must
+// match its dump exactly. The values are measured with the default (fast) build against
+// the exact one, on x86-64 (AVX2 and scalar kernels) and on arm64 (NEON; both machines
+// measure the same numbers). The shares are the measured ones rounded up to 0.1 percent.
+struct cTolerance
+{
+    const char* name;
+    uint32 maxError;
+    uint32 maxPpm;
+};
+
+const cTolerance kTolerances[] = {
+    { "over_1024x768", 1, 766000 },
+    { "over_solid", 1, 818000 },
+    { "over_mask_a8", 2, 923000 },
+    { "over_mask_component", 2, 925000 },
+    { "gradient_linear_pad", 1, 791000 },
+    { "gradient_linear_normal", 1, 867000 },
+    { "gradient_radial_pad", 1, 769000 },
+    { "gradient_radial_normal", 1, 867000 },
+    { "gradient_conical", 2, 860000 },
+    { "trapezoid_composite", 2, 878000 },
+    { "glyph_a8", 2, 461000 },
+    { "op_OVER", 1, 772000 },
+    { "op_OVER_REVERSE", 1, 780000 },
+    { "op_IN", 1, 767000 },
+    { "op_IN_REVERSE", 1, 776000 },
+    { "op_OUT", 1, 780000 },
+    { "op_OUT_REVERSE", 1, 772000 },
+    { "op_ATOP", 2, 934000 },
+    { "op_ATOP_REVERSE", 2, 936000 },
+    { "op_XOR", 2, 946000 },
+    { "op_SATURATE", 1, 349000 },
+    // On arm64 the fast build may fuse multiply-add in the double precision blend
+    // formulas, which moves a few pixels by one level.
+    { "op_COLOR_DODGE", 1, 100 },
+    { "op_COLOR_BURN", 1, 100 },
+    { "op_SOFT_LIGHT", 1, 100 },
+    { "op_HSL_HUE", 1, 100 },
+    { "op_HSL_SATURATION", 1, 100 },
+    { "op_HSL_COLOR", 1, 100 },
+    { "op_HSL_LUMINOSITY", 1, 100 }
+};
+
+// A dump file: a header of three little endian 32 bit values (width, height, bytes per
+// pixel) followed by the packed pixel bytes.
+const uint32 kDumpHeaderSize = 12;
+
+cString dumpPath(const cString& dir, const char* name)
+{
+    return dir + cString("/") + cString(name) + cString(".raw");
+}
+
+// Writes the whole buffer (the stream may accept fewer bytes per call).
+void writeAll(cFileStream& file, const uint8* p, uint32 count)
+{
+    uint32 done = 0;
+    while (done < count)
+    {
+        uint32 n = file.write(p + done, count - done);
+        if (n == 0)
+            XSTL_THROW(cException, XSTL_STRING("Cannot write the dump file"));
+        done += n;
+    }
+}
+
+// Reads exactly 'count' bytes.
+void readAll(cFileStream& file, uint8* p, uint32 count)
+{
+    uint32 done = 0;
+    while (done < count)
+    {
+        uint32 n = file.read(p + done, count - done);
+        if (n == 0)
+            XSTL_THROW(cException, XSTL_STRING("The dump file is shorter than its header says"));
+        done += n;
+    }
+}
+
+void writeDump(const cString& path, const cDestination& dest)
+{
+    cArray<uint8> header;
+    header.changeSize(kDumpHeaderSize);
+    storeLe32(header.getBuffer(), dest.width);
+    storeLe32(header.getBuffer() + 4, dest.height);
+    storeLe32(header.getBuffer() + 8, dest.bpp);
+    cFileStream file(path, cFile::WRITE | cFile::CREATE);
+    writeAll(file, header.getBuffer(), kDumpHeaderSize);
+    writeAll(file, dest.bytes.getBuffer(), dest.bytes.getSize());
+}
+
+uint32 loadLe32(const uint8* p)
+{
+    return (uint32)p[0] | ((uint32)p[1] << 8) | ((uint32)p[2] << 16) | ((uint32)p[3] << 24);
+}
+
+const cTolerance& toleranceOf(const char* name)
+{
+    static const cTolerance none = { "", 0, 0 };
+    for (uint32 i = 0; i < sizeof(kTolerances) / sizeof(kTolerances[0]); i++)
+        if (cString(kTolerances[i].name) == cString(name))
+            return kTolerances[i];
+    return none;
+}
+
+// Percentage with four decimals from parts per million (truncated).
+void printPercent(uint32 ppm)
+{
+    cout << (ppm / 10000) << '.';
+    uint32 fraction = ppm % 10000;
+    if (fraction < 1000) cout << '0';
+    if (fraction < 100) cout << '0';
+    if (fraction < 10) cout << '0';
+    cout << fraction << '%';
+}
+
+// True when the scene is selected: every scene when no name was given.
+bool sceneWanted(const cSceneSpec& spec, const cArray<cString>& filters)
+{
+    if (filters.getSize() == 0)
+        return true;
+    for (uint32 f = 0; f < filters.getSize(); f++)
+        if (cString(spec.name) == filters[f])
+            return true;
+    return false;
+}
+
+// Runs one scene once (no timing) and copies its destination out.
+void renderScene(const cSceneSpec& spec, cDestination& dest)
+{
+    cScene* scene = createScene(spec);
+    scene->prepare();
+    scene->execute();
+    scene->readout(dest);
+    delete scene;
+}
+
+// Compares a rendered destination with its dump. Prints the largest channel error and
+// the share of differing pixels, and returns false when the scene exceeds its tolerance.
+bool compareWithDump(const cSceneSpec& spec, const cDestination& dest, const cString& dir)
+{
+    cFileStream file(dumpPath(dir, spec.name), cFile::READ);
+    uint32 length = file.length();
+    if (length < kDumpHeaderSize)
+        XSTL_THROW(cException, XSTL_STRING("The dump file is too short"));
+    cArray<uint8> data;
+    data.changeSize(length);
+    readAll(file, data.getBuffer(), length);
+
+    cout << spec.name << ": ";
+    if (loadLe32(data.getBuffer()) != dest.width || loadLe32(data.getBuffer() + 4) != dest.height ||
+        loadLe32(data.getBuffer() + 8) != dest.bpp || length != kDumpHeaderSize + dest.bytes.getSize())
+    {
+        cout << "the layout differs from the dump  FAIL" << endl;
+        return false;
+    }
+
+    const uint8* ref = data.getBuffer() + kDumpHeaderSize;
+    const uint8* cur = dest.bytes.getBuffer();
+    uint32 maxError = 0;
+    uint32 differing = 0;
+    uint32 pixels = dest.width * dest.height;
+    for (uint32 p = 0; p < pixels; p++)
+    {
+        bool pixelDiffers = false;
+        for (uint32 c = 0; c < dest.bpp; c++)
+        {
+            uint32 i = p * dest.bpp + c;
+            uint32 error = (cur[i] > ref[i]) ? cur[i] - ref[i] : ref[i] - cur[i];
+            if (error != 0)
+                pixelDiffers = true;
+            if (error > maxError)
+                maxError = error;
+        }
+        if (pixelDiffers)
+            differing++;
+    }
+
+    uint32 ppm = (uint32)((uint64)differing * 1000000 / pixels);
+    const cTolerance& tol = toleranceOf(spec.name);
+    bool pass = maxError <= tol.maxError && (uint64)differing * 1000000 <= (uint64)tol.maxPpm * pixels;
+    cout << "max channel error " << maxError << ", differing pixels ";
+    printPercent(ppm);
+    cout << " (tolerance " << tol.maxError << ", ";
+    printPercent(tol.maxPpm);
+    cout << ")  " << (pass ? "ok" : "FAIL") << endl;
+    return pass;
+}
+
 } // namespace
 
 int main(const int argc, const char** argv)
@@ -798,6 +1024,9 @@ int main(const int argc, const char** argv)
     {
         bool list = false;
         uint32 reps = 5;
+        enum { kModeTime, kModeDump, kModeCompare };
+        uint32 mode = kModeTime;
+        cString dir;
         cArray<cString> filters;
         for (int i = 1; i < argc; i++)
         {
@@ -806,7 +1035,16 @@ int main(const int argc, const char** argv)
                 list = true;
             else if (arg == cString("--quick"))
                 reps = 1;
-            else if (arg.length() > 2 && arg[0] == '-' && arg[1] == '-')
+            else if (arg == cString("--dump") || arg == cString("--compare"))
+            {
+                if (mode != kModeTime || i + 1 >= argc)
+                {
+                    cout << "Use one of --dump DIR or --compare DIR, with a directory" << endl;
+                    return RC_ERROR;
+                }
+                mode = (arg == cString("--dump")) ? kModeDump : kModeCompare;
+                dir = cString(argv[++i]);
+            } else if (arg.length() > 2 && arg[0] == '-' && arg[1] == '-')
             {
                 cout << "Unknown option: " << arg << endl;
                 return RC_ERROR;
@@ -840,18 +1078,35 @@ int main(const int argc, const char** argv)
             }
         }
 
+        if (mode != kModeTime)
+        {
+            uint32 failed = 0;
+            for (uint32 i = 0; i < scenes.getSize(); i++)
+            {
+                if (!sceneWanted(scenes[i], filters))
+                    continue;
+                cDestination dest;
+                renderScene(scenes[i], dest);
+                if (mode == kModeDump)
+                {
+                    writeDump(dumpPath(dir, scenes[i].name), dest);
+                    cout << scenes[i].name << ": dumped " << dest.width << " x " << dest.height << endl;
+                } else if (!compareWithDump(scenes[i], dest, dir))
+                    failed++;
+            }
+            if (failed > 0)
+            {
+                cout << failed << " scene(s) over their tolerance" << endl;
+                return RC_ERROR;
+            }
+            return RC_OK;
+        }
+
         cout << "vision_bench: best of " << reps << " run(s) after one warm-up" << endl;
         for (uint32 i = 0; i < scenes.getSize(); i++)
         {
-            if (filters.getSize() > 0)
-            {
-                bool wanted = false;
-                for (uint32 f = 0; f < filters.getSize(); f++)
-                    if (cString(scenes[i].name) == filters[f])
-                        wanted = true;
-                if (!wanted)
-                    continue;
-            }
+            if (!sceneWanted(scenes[i], filters))
+                continue;
             cScene* scene = createScene(scenes[i]);
             uint64 best = measure(*scene, reps);
             uint32 sum = scene->checksum();

@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   cmake:
-    name: CMake ${{ matrix.os }} ${{ matrix.cc }} ${{ matrix.build_type }}
+    name: CMake ${{ matrix.os }} ${{ matrix.cc }} ${{ matrix.build_type }} fast-math ${{ matrix.fast_math }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -28,14 +28,36 @@ jobs:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
         build_type: [Debug, Release]
         cc: [default]
+        # VISION_FAST_MATH is ON by default; OFF is the exact build (library and tests), which
+        # the bench job compares against. The values are quoted: YAML reads ON and OFF as booleans.
+        fast_math: ["ON"]
         include:
           # Linux x64 with both compilers
           - os: ubuntu-latest
             build_type: Debug
             cc: clang
+            fast_math: "ON"
           - os: ubuntu-latest
             build_type: Release
             cc: clang
+            fast_math: "ON"
+          # The exact build, at least once per OS
+          - os: ubuntu-latest
+            build_type: Release
+            cc: default
+            fast_math: "OFF"
+          - os: ubuntu-24.04-arm
+            build_type: Debug
+            cc: default
+            fast_math: "OFF"
+          - os: macos-latest
+            build_type: Release
+            cc: default
+            fast_math: "OFF"
+          - os: macos-15-intel
+            build_type: Debug
+            cc: default
+            fast_math: "OFF"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -63,12 +85,12 @@ jobs:
 
       - name: Build Vision library
         run: |
-          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=${{ matrix.fast_math }}
           cmake --build Vision/build -j 4
 
       - name: Build tests
         run: |
-          cmake -S Vision/tests -B Vision/tests/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake -S Vision/tests -B Vision/tests/build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=${{ matrix.fast_math }}
           cmake --build Vision/tests/build -j 4
 
       # Pass/fail is the final 'OK!' line plus the exit code. 'Trace: CHECK FAILED'
@@ -99,14 +121,71 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.cc == 'default' && matrix.build_type == 'Release'
         run: bash Vision/scripts/check_vcxproj.sh
 
+  # The approximate build (VISION_FAST_MATH ON, the default) against the exact build (OFF), on
+  # the same runner: the exact build dumps the destination pixels of every benchmark scene, the
+  # fast build compares them with the per-scene tolerances in tests/bench_raster.cpp. The
+  # library is written to Vision/out/lib, so it is removed and rebuilt before each configuration.
+  # These are single-config generators (Makefiles); a multi-config generator needs --config.
+  bench:
+    name: Raster bench ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: Vision
+
+      - uses: actions/checkout@v5
+        with:
+          repository: eladraz/xStl
+          path: xStl
+
+      - name: Build xStl
+        run: |
+          cmake -S xStl -B xStl/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build xStl/build -j 4
+
+      - name: Build the exact library and bench
+        run: |
+          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=Release -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=OFF
+          cmake --build Vision/build -j 4
+          cmake -S Vision/tests -B Vision/tests/build -DCMAKE_BUILD_TYPE=Release -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=OFF
+          cmake --build Vision/tests/build -j 4 --target vision_bench
+
+      - name: Dump the exact pixels
+        run: |
+          mkdir -p "$RUNNER_TEMP/bench-dump"
+          Vision/tests/out/bin/vision_bench --dump "$RUNNER_TEMP/bench-dump"
+
+      - name: Build the fast library and bench
+        run: |
+          rm -f Vision/out/lib/*
+          cmake -S Vision -B Vision/build -DCMAKE_BUILD_TYPE=Release -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=ON
+          cmake --build Vision/build -j 4
+          rm -f Vision/tests/out/bin/vision_bench
+          cmake -S Vision/tests -B Vision/tests/build -DCMAKE_BUILD_TYPE=Release -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=ON
+          cmake --build Vision/tests/build -j 4 --target vision_bench
+
+      - name: Compare the fast pixels with the exact ones
+        run: Vision/tests/out/bin/vision_bench --quick --compare "$RUNNER_TEMP/bench-dump"
+
   msbuild-windows:
-    name: MSBuild windows ${{ matrix.platform }} ${{ matrix.configuration }}
+    name: MSBuild windows ${{ matrix.platform }} ${{ matrix.configuration }} fast-math ${{ matrix.fast_math }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
         platform: [Win32, x64]
         configuration: [Debug, Release]
+        fast_math: ["true"]
+        include:
+          # The exact build, once.
+          - platform: x64
+            configuration: Release
+            fast_math: "false"
     env:
       # The Visual Studio projects locate sources and headers through these paths
       XSTL_PATH: ${{ github.workspace }}/xStl
@@ -143,6 +222,7 @@ jobs:
           /p:Configuration=${{ matrix.configuration }}
           /p:Platform=${{ matrix.platform }}
           /p:PlatformToolset=v143
+          /p:VisionFastMath=${{ matrix.fast_math }}
           /p:WindowsTargetPlatformVersion=10.0
 
       - name: Run tests
@@ -155,13 +235,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   cmake-windows:
-    name: CMake windows ${{ matrix.arch }} ${{ matrix.build_type }}
+    name: CMake windows ${{ matrix.arch }} ${{ matrix.build_type }} fast-math ${{ matrix.fast_math }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
         arch: [Win32, x64]
         build_type: [Debug, Release]
+        fast_math: ["ON"]
+        include:
+          # The exact build (VISION_FAST_MATH OFF), once.
+          - arch: x64
+            build_type: Release
+            fast_math: "OFF"
     steps:
       - uses: actions/checkout@v5
         with:
@@ -191,12 +277,12 @@ jobs:
 
       - name: Build Vision library
         run: |
-          cmake -S Vision -B Vision/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl
+          cmake -S Vision -B Vision/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_FAST_MATH=${{ matrix.fast_math }}
           cmake --build Vision/build --config ${{ matrix.build_type }} -j 4
 
       - name: Build tests
         run: |
-          cmake -S Vision/tests -B Vision/tests/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_PATH=${{ github.workspace }}/Vision
+          cmake -S Vision/tests -B Vision/tests/build -A ${{ matrix.arch }} -DXSTL_PATH=${{ github.workspace }}/xStl -DVISION_PATH=${{ github.workspace }}/Vision -DVISION_FAST_MATH=${{ matrix.fast_math }}
           cmake --build Vision/tests/build --config ${{ matrix.build_type }} -j 4
 
       # The tests read their data files from tests/data, so they run in Vision/tests. The
