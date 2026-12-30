@@ -145,4 +145,4 @@ unsupported format or decoding error throws from the stream constructor.
 ### Third-party code
 
 Parts of the compositing code follow pixman 0.40 (MIT licence). See the notices in
-`Source/Vision/raster/rasterComposite.cpp`.
+`Source/Vision/raster/rasterComposite.cpp` and `Source/Vision/raster/rasterTrapezoid.cpp`.

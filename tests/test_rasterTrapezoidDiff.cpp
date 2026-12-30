@@ -213,6 +213,203 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
     }
 }
 
+// The walk of the reference rasteriser for a trapezoid without a horizontal edge (see
+// rasterTrapezoid.h): each edge keeps its x and an error term and moves down the sample heights
+// (15 per pixel row: a small step of 4369 and the big step of 4370 from the last one of a row to
+// the first one of the next). The walk starts at the first sample of the trapezoid (not at the
+// rectangle), and the coverage of a row is summed in acc before the saturating add.
+const int64 W_FIRST = 2185;
+const int64 W_STEP_SMALL = 4369;
+const int64 W_STEP_BIG = 4370;
+const int64 W_LAST = W_FIRST + 14 * W_STEP_SMALL;
+const int64 W_X_STEP_SMALL = 3855;
+const int64 W_X_FIRST = 1928;
+
+int64 wCeilSample(int64 y)
+{
+    if (y < 0)
+        y = 0;
+    const int64 f = y & 0xFFFF;
+    const int64 i = y - f;
+    int64 k = floorDiv(f - W_FIRST + (W_STEP_SMALL - 1), W_STEP_SMALL);
+    int64 s = i + W_FIRST + k * W_STEP_SMALL;
+    if (s - i > W_LAST)
+        s = i + FIXED_ONE + W_FIRST;
+    return s;
+}
+
+int64 wFloorSample(int64 y)
+{
+    const int64 f = y & 0xFFFF;
+    const int64 i = y - f;
+    int64 k = floorDiv(f - 1 - W_FIRST, W_STEP_SMALL);
+    int64 s = i + W_FIRST + k * W_STEP_SMALL;
+    if (s - i < W_FIRST)
+        s = i - FIXED_ONE + W_LAST;
+    return s;
+}
+
+class wEdge
+{
+public:
+    // The line from its top point, its x and error term at the first sample 'yStart' (may lie
+    // above the top point: the walk then goes backwards).
+    void init(const cRasterFixedLine& line, int64 yStart)
+    {
+        const cRasterFixedPoint& top = (line.p1.y <= line.p2.y) ? line.p1 : line.p2;
+        const cRasterFixedPoint& bot = (line.p1.y <= line.p2.y) ? line.p2 : line.p1;
+        x = top.x;
+        const int64 ddx = (int64)bot.x - top.x;
+        dy = (int64)bot.y - top.y;
+        if (ddx >= 0)
+        {
+            sign = 1;
+            stepx = ddx / dy;
+            dx = ddx % dy;
+            e = -dy;
+        }
+        else
+        {
+            sign = -1;
+            stepx = -((-ddx) / dy);
+            dx = (-ddx) % dy;
+            e = 0;
+        }
+        move(yStart - top.y);
+    }
+
+    // Moves the position by n sample units (n may be negative: the walk goes backwards).
+    void move(int64 n)
+    {
+        x += n * stepx;
+        const int64 ne = e + n * dx;
+        if (n >= 0)
+        {
+            if (ne > 0)
+            {
+                const int64 k = (ne + dy - 1) / dy;
+                e = ne - k * dy;
+                x += k * sign;
+            }
+            else
+                e = ne;
+        }
+        else
+        {
+            if (ne <= -dy)
+            {
+                const int64 k = -ne / dy;
+                e = ne + k * dy;
+                x -= k * sign;
+            }
+            else
+                e = ne;
+        }
+    }
+    int64 x;
+    int64 e;
+    int64 dx;
+    int64 dy;
+    int64 stepx;
+    int64 sign;
+};
+
+void wStoreRow(uint8* line, int64 lo, int64 hi, cArray<uint32>& acc, const cRasterRect& r)
+{
+    for (int64 px = lo; px <= hi; px++)
+    {
+        uint32& v = acc[(uint32)(px - r.left)];
+        const uint32 cov = v;
+        v = 0;
+        if (cov == 0)
+            continue;
+        const uint32 sum = line[px] + cov;
+        line[px] = (uint8)((sum > 0xFF) ? 0xFF : sum);
+    }
+}
+
+void rasterTrapInRectWalk(const cRasterFixedTrapezoid& t, cRasterCompImage& mask, const cRasterRect& r,
+                          cArray<uint32>& acc)
+{
+    uint8* bits = mask.getBits();
+    const int64 stride = mask.getStride();
+    const int64 width = mask.getWidth();
+    const int64 height = mask.getHeight();
+    int64 top = wCeilSample(t.top);
+    int64 bottom = t.bottom;
+    if ((bottom >> 16) >= height)
+        bottom = height * FIXED_ONE - 1;
+    bottom = wFloorSample(bottom);
+    if (bottom < top)
+        return;
+
+    wEdge l;
+    wEdge rt;
+    l.init(t.left, top);
+    rt.init(t.right, top);
+    int64 y = top;
+    for (;;)
+    {
+        const int64 row = y >> 16;
+        int64 lo = r.right;
+        int64 hi = r.left - 1;
+        bool last = false;
+        for (;;)
+        {
+            int64 lx = l.x < 0 ? 0 : l.x;
+            int64 rx = (rt.x >> 16) >= width ? width * FIXED_ONE - 1 : rt.x;
+            if (rx > lx && row >= r.top && row < r.bottom)
+            {
+                const int64 lxi = lx >> 16;
+                const int64 rxi = rx >> 16;
+                const int64 lxs = ((lx & 0xFFFF) + W_X_FIRST) / W_X_STEP_SMALL;
+                const int64 rxs = ((rx & 0xFFFF) + W_X_FIRST) / W_X_STEP_SMALL;
+                for (int64 px = lxi; px <= rxi; px++)
+                {
+                    if (px < r.left || px >= r.right)
+                        continue;
+                    int64 c;
+                    if (lxi == rxi)
+                        c = rxs - lxs;
+                    else if (px == lxi)
+                        c = 17 - lxs;
+                    else if (px == rxi)
+                        c = rxs;
+                    else
+                        c = 17;
+                    acc[(uint32)(px - r.left)] += (uint32)c;
+                    if (px < lo) lo = px;
+                    if (px > hi) hi = px;
+                }
+            }
+            if (y == bottom)
+            {
+                last = true;
+                break;
+            }
+            const bool bigStep = ((y & 0xFFFF) == W_LAST);
+            if (bigStep)
+            {
+                l.move(W_STEP_BIG);
+                rt.move(W_STEP_BIG);
+                y += W_STEP_BIG;
+            }
+            else
+            {
+                l.move(W_STEP_SMALL);
+                rt.move(W_STEP_SMALL);
+                y += W_STEP_SMALL;
+            }
+            if ((y >> 16) != row)
+                break;
+        }
+        if ((row >= r.top) && (row < r.bottom) && (lo <= hi))
+            wStoreRow(bits + row * stride, lo, hi, acc, r);
+        if (last)
+            return;
+    }
+}
+
 // The clip rectangles of the mask (the whole mask when there is no clip list), in
 // mask pixels.
 void forEachRect(const cRasterCompImage& mask, cArray<cRasterRect>& rects)
@@ -258,8 +455,10 @@ void addTrapezoid(cRasterCompImage& mask, const cArray<cRasterRect>& rects, int3
     {
         if (a1)
             rasterTrapInRectA1(s, mask, rects[i]);
-        else
+        else if ((s.left.p1.y == s.left.p2.y) || (s.right.p1.y == s.right.p2.y))
             rasterTrapInRect(s, mask, rects[i], acc);
+        else
+            rasterTrapInRectWalk(s, mask, rects[i], acc);
     }
 }
 

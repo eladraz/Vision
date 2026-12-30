@@ -29,6 +29,34 @@
  * POSSIBILITY OF SUCH DAMAGE
  */
 
+/*
+ * Parts of this file follow pixman 0.40, which is MIT licensed: sampleCeilY(), sampleFloorY(), struct sEdge
+ * and rasterTrapInRectWalk() are written after its trapezoid rasteriser (pixman-trap.c and pixman-edge.c). The
+ * copyright notices of those files:
+ *
+ * Copyright (c) 2002 Keith Packard, member of The XFree86 Project, Inc.
+ * Copyright (c) 2004 Keith Packard
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a
+ * copy of this software and associated documentation files (the "Software"),
+ * to deal in the Software without restriction, including without limitation
+ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
+ * and/or sell copies of the Software, and to permit persons to whom the
+ * Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice (including the next
+ * paragraph) shall be included in all copies or substantial portions of the
+ * Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+ * DEALINGS IN THE SOFTWARE.
+ */
+
 
 /*
  * rasterTrapezoid.cpp
@@ -261,14 +289,15 @@ void addSpanPixel(int64 px, int64 xl, int64 xr, const cRasterRect& r, cTrapScrat
 }
 
 // Adds the coverage of 't' (already in mask coordinates) to the rows and columns of
-// the rectangle 'r' of the mask (A8). 'scratch' is all zero on entry and on exit.
+// the rectangle 'r' of the mask (A8), evaluating the edges at every sample height. It serves
+// the trapezoids with a horizontal edge. 'scratch' is all zero on entry and on exit.
 //
 // Within a span [xl, xr) the pixels strictly between its first and last pixel are full (their
 // bounds lie inside the span), so they are added as one run through 'diff'; only the two end
 // pixels need the partial formula. The clip to 'r' does not change this: a pixel strictly
 // between the clipped ends is still strictly between the unclipped ones.
-void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
-                      const cRasterRect& r, cTrapScratch& s)
+void rasterTrapInRectSamples(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
+                             const cRasterRect& r, cTrapScratch& s)
 {
     uint8* bits = mask.getBits();
     const int64 stride = mask.getStride();
@@ -347,6 +376,237 @@ void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
             line[px] = (uint8)((sum > 0xFF) ? 0xFF : sum);
         }
     }
+}
+
+// The sample grid of the 8-bit rasteriser: 15 sub-scanlines per row (heights STEP_Y_SMALL apart, the first at
+// Y_FIRST) and 17 horizontal positions per pixel.
+const int64 Y_SAMPLES = 15;
+const int64 X_SAMPLES = 17;
+const int64 Y_STEP_SMALL = FIXED_ONE / Y_SAMPLES;
+const int64 Y_STEP_BIG = FIXED_ONE - (Y_SAMPLES - 1) * Y_STEP_SMALL;
+const int64 Y_FIRST = Y_STEP_BIG / 2;
+const int64 Y_LAST = Y_FIRST + (Y_SAMPLES - 1) * Y_STEP_SMALL;
+const int64 X_STEP_SMALL = FIXED_ONE / X_SAMPLES;
+const int64 X_STEP_BIG = FIXED_ONE - (X_SAMPLES - 1) * X_STEP_SMALL;
+const int64 X_FIRST = X_STEP_BIG / 2;
+
+// The smallest sample height >= y, and the largest one <= y (y16.16).
+int64 sampleCeilY(int64 y)
+{
+    int64 f = y & 0xFFFF;
+    int64 i = y - f;
+    f = floorDiv(f - Y_FIRST + (Y_STEP_SMALL - 1), Y_STEP_SMALL) * Y_STEP_SMALL + Y_FIRST;
+    if (f > Y_LAST)
+    {
+        f = Y_FIRST;
+        i += FIXED_ONE;
+    }
+    return i | f;
+}
+
+int64 sampleFloorY(int64 y)
+{
+    int64 f = y & 0xFFFF;
+    int64 i = y - f;
+    f = floorDiv(f - 1 - Y_FIRST, Y_STEP_SMALL) * Y_STEP_SMALL + Y_FIRST;
+    if (f < Y_FIRST)
+    {
+        f = Y_LAST;
+        i -= FIXED_ONE;
+    }
+    return i | f;
+}
+
+// One edge of a trapezoid walked down the sample rows by an error term, like pixman's rasteriser does: the x
+// moves by a whole step per sub-scanline plus one unit whenever the error passes zero.
+struct sEdge
+{
+    int64 x, e, stepx, dx, dy, signdx;
+    int64 stepxSmall, dxSmall, stepxBig, dxBig;
+
+    void multi(int64 n, int64& stepOut, int64& dxOut) const
+    {
+        int64 ne = n * dx;
+        int64 st = n * stepx;
+        if (ne > 0)
+        {
+            int64 nx = ne / dy;
+            ne -= nx * dy;
+            st += nx * signdx;
+        }
+        dxOut = ne;
+        stepOut = st;
+    }
+
+    // The line (either direction) from its top point down to yStart.
+    void init(const cRasterFixedLine& line, int64 yStart)
+    {
+        const cRasterFixedPoint& top = (line.p1.y <= line.p2.y) ? line.p1 : line.p2;
+        const cRasterFixedPoint& bot = (line.p1.y <= line.p2.y) ? line.p2 : line.p1;
+        x = top.x;
+        e = 0;
+        const int64 ddx = (int64)bot.x - top.x;
+        dy = (int64)bot.y - top.y;
+        dx = 0;
+        stepx = 0;
+        signdx = 1;
+        if (ddx >= 0)
+        {
+            signdx = 1;
+            stepx = ddx / dy;
+            dx = ddx % dy;
+            e = -dy;
+        }
+        else
+        {
+            signdx = -1;
+            stepx = -(-ddx / dy);
+            dx = (-ddx) % dy;
+            e = 0;
+        }
+        multi(Y_STEP_SMALL, stepxSmall, dxSmall);
+        multi(Y_STEP_BIG, stepxBig, dxBig);
+        step(yStart - top.y);
+    }
+
+    void step(int64 n)
+    {
+        x += n * stepx;
+        const int64 ne = e + n * dx;
+        if (n >= 0 && ne > 0)
+        {
+            const int64 nx = (ne + dy - 1) / dy;
+            e = ne - nx * dy;
+            x += nx * signdx;
+        }
+        else if (n < 0 && ne <= -dy)
+        {
+            // Backwards (the line starts below the first sample): the inverse of the forward step.
+            const int64 nx = -ne / dy;
+            e = ne + nx * dy;
+            x -= nx * signdx;
+        }
+        else
+            e = ne;
+    }
+
+    void stepSmall()
+    {
+        x += stepxSmall;
+        e += dxSmall;
+        if (e > 0)
+        {
+            e -= dy;
+            x += signdx;
+        }
+    }
+
+    void stepBig()
+    {
+        x += stepxBig;
+        e += dxBig;
+        if (e > 0)
+        {
+            e -= dy;
+            x += signdx;
+        }
+    }
+};
+
+void addCoverage(uint8* line, int64 px, int64 value, const cRasterRect& r)
+{
+    if (px < r.left || px >= r.right)
+        return;
+    const int64 sum = line[px] + value;
+    line[px] = (uint8)((sum > 0xFF) ? 0xFF : sum);
+}
+
+// The walk: the edges of a trapezoid without a horizontal edge are walked down the sample rows
+// (sEdge), so the walk starts at the first sample inside 'r' (the walk of an edge is the same
+// from any starting sample). A sub-scanline adds its 17 positions per pixel to the mask
+// directly; the sum over the sub-scanlines of one trapezoid is at most 255.
+void rasterTrapInRectWalk(const cRasterFixedTrapezoid& t, cRasterCompImage& mask, const cRasterRect& r)
+{
+    const int64 width = mask.getWidth();
+    const int64 height = mask.getHeight();
+    int64 top = t.top;
+    if (top < 0)
+        top = 0;
+    if (top < (int64)r.top * FIXED_ONE)
+        top = (int64)r.top * FIXED_ONE;
+    top = sampleCeilY(top);
+    int64 bottom = t.bottom;
+    if ((bottom >> 16) >= height)
+        bottom = height * FIXED_ONE - 1;
+    if ((bottom >> 16) >= r.bottom)
+        bottom = (int64)r.bottom * FIXED_ONE - 1;
+    bottom = sampleFloorY(bottom);
+    if (bottom < top)
+        return;
+
+    sEdge l, rt;
+    l.init(t.left, top);
+    rt.init(t.right, top);
+
+    uint8* bits = mask.getBits();
+    const int64 stride = mask.getStride();
+    int64 y = top;
+    for (;;)
+    {
+        const int64 row = y >> 16;
+        int64 lx = l.x;
+        if (lx < 0)
+            lx = 0;
+        int64 rx = rt.x;
+        if ((rx >> 16) >= width)
+            rx = width * FIXED_ONE - 1;
+        if (rx > lx && row >= r.top && row < r.bottom)
+        {
+            uint8* line = bits + row * stride;
+            int64 lxi = lx >> 16;
+            int64 rxi = rx >> 16;
+            const int64 lxs = ((lx & 0xFFFF) + X_FIRST) / X_STEP_SMALL;
+            const int64 rxs = ((rx & 0xFFFF) + X_FIRST) / X_STEP_SMALL;
+            if (lxi == rxi)
+            {
+                addCoverage(line, lxi, rxs - lxs, r);
+            }
+            else
+            {
+                addCoverage(line, lxi, X_SAMPLES - lxs, r);
+                for (int64 px = lxi + 1; px < rxi; px++)
+                    addCoverage(line, px, X_SAMPLES, r);
+                addCoverage(line, rxi, rxs, r);
+            }
+        }
+        if (y == bottom)
+            break;
+        if ((y & 0xFFFF) != Y_LAST)
+        {
+            l.stepSmall();
+            rt.stepSmall();
+            y += Y_STEP_SMALL;
+        }
+        else
+        {
+            l.stepBig();
+            rt.stepBig();
+            y += Y_STEP_BIG;
+        }
+    }
+}
+
+// Adds the coverage of 't' to the rectangle 'r' of the mask (A8): the walk, or for a trapezoid
+// with a horizontal edge the per-sample evaluation (see rasterTrapInRectSamples).
+void rasterTrapInRect(const cRasterFixedTrapezoid& t, cRasterCompImage& mask,
+                      const cRasterRect& r, cTrapScratch& s)
+{
+    if ((t.left.p1.y == t.left.p2.y) || (t.right.p1.y == t.right.p2.y))
+    {
+        rasterTrapInRectSamples(t, mask, r, s);
+        return;
+    }
+    rasterTrapInRectWalk(t, mask, r);
 }
 
 // The clip rectangles of the mask (the whole mask when there is no clip list), in

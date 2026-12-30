@@ -37,27 +37,36 @@
  * rasterTrapezoid.h
  *
  * Coverage rasterizer for RENDER trapezoids, triangles, triangle strips and fans
- * The sampling model is the one of the reference's 8-bit rasterizer,
- * as calibrated against the reference AddTraps output (see the constants below and the
- * test table). It is written from the model, not from the reference's source.
+ * The sampling model is the one of the reference's 8-bit rasterizer, checked against the
+ * reference AddTraps oracle (see the constants below and the test table).
  *
- * Model (8-bit coverage, A8 masks):
- *  - A pixel row is sampled by RASTER_TRAP_SUBLINES = 15 sub-scanlines. Sub-scanline
- *    n of the whole mask (n = 15 * row + j) is sampled at the 16.16 height
- *        Y(n) = round((2n + 1) * 65536 / 30)        (the centre of the sub-scanline)
- *    and it is inside a trapezoid when top <= Y < bottom (16.16 comparison).
- *  - At a sample height the left and right edges are evaluated in 16.16:
+ * Model (8-bit coverage, A8 masks), the walk of the reference's rasteriser:
+ *  - A pixel row is sampled by RASTER_TRAP_SUBLINES = 15 sub-scanlines, 4369 (1/15 of a
+ *    pixel, 16.16) apart, the first at 2185 and the last row step 4370 (the rows of
+ *    one pixel row end at 63351, the next row starts 4370 later). The first sample is
+ *    the first sample height at or after the trapezoid's top (clamped to 0), the last
+ *    is the last one at or before its bottom.
+ *  - Each of the two edges is walked from its top point with an error term, not
+ *    evaluated per sample: the x moves by a whole step plus one unit each time the
+ *    accumulated remainder passes the edge's height, for a small step between
+ *    sub-scanlines of a pixel row and a big one from the last sub-scanline to the next
+ *    row. The first position is stepped from the top point to the first sample the
+ *    same way.
+ *  - A trapezoid with a horizontal left or right edge is not walked. It is evaluated per
+ *    sample instead: at a sample height the edges are
  *        x(Y) = p1.x + floor((p2.x - p1.x) * (Y - p1.y) / (p2.y - p1.y))
- *    with p1.y < p2.y (the endpoints are swapped when needed). A horizontal line
- *    (p1.y == p2.y) has x = p1.x. A sub-scanline with xR <= xL contributes nothing.
- *  - The span [xL, xR) of a sub-scanline is split per pixel column px. The overlap
- *    ov (16.16) of the span with the column is:
- *        ov == 65536                    -> 17 (a full pixel, 17 levels)
+ *    with p1.y < p2.y (the endpoints are swapped when needed; a horizontal line has
+ *    x = p1.x), and the overlap ov (16.16) of the span with a pixel column gives
+ *        ov == 65536                    -> 17
  *        only the left edge inside      -> (ov * 17 + 0x7FFF) >> 16
- *        only the right edge inside     -> (ov * 17 + 0x8000) >> 16
- *        both edges inside the column   -> (ov * 17 + 0x8000) >> 16
- *    (the left-edge partial rounds half down, the other partial rounds half up:
- *    this is what the reference does, and it matters on exact half-level ties).
+ *        otherwise                      -> (ov * 17 + 0x8000) >> 16
+ *    (the left-edge partial rounds half down, the other partial rounds half up).
+ *  - A sub-scanline with xR <= xL contributes nothing. The left x is clamped to 0 and
+ *    a right x at or past the mask width becomes width - 1/65536. The span covers
+ *    the pixels lxi = xL >> 16 .. rxi = xR >> 16: with lxs = (frac(xL) + 1928) / 3855
+ *    and rxs = (frac(xR) + 1928) / 3855 (17 positions per pixel) the first pixel gets
+ *    17 - lxs, the last gets rxs, the ones between get 17; when lxi == rxi the pixel
+ *    gets rxs - lxs.
  *  - Each sub-scanline adds at most 17 per pixel, so a full pixel covered by all 15
  *    sub-scanlines has the coverage 15 * 17 = 255 = 0xFF, and the sum of one
  *    trapezoid is never above 0xFF.

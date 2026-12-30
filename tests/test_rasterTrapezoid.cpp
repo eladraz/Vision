@@ -452,6 +452,99 @@ void test_timing()
 
 } // namespace
 
+// A rotated square whose corners sit on 0.793 and 13.207 (three sloped trapezoids). The coverage values are what the
+// reference rasteriser's edge walk (an error term per sample row) gives; an exact evaluation of the edge at each sample
+// row differs by two levels in the two corner pixels.
+void test_edge_walk()
+{
+    const int32 a = 51968, b = 144640, c = 772864, d = 865536;
+    cRasterFixedTrapezoid t[3];
+    t[0].top = a;
+    t[0].bottom = b;
+    t[0].left = cRasterFixedLine(cRasterFixedPoint(b, a), cRasterFixedPoint(a, b));
+    t[0].right = cRasterFixedLine(cRasterFixedPoint(b, a), cRasterFixedPoint(d, c));
+    t[1].top = b;
+    t[1].bottom = c;
+    t[1].left = cRasterFixedLine(cRasterFixedPoint(a, b), cRasterFixedPoint(c, d));
+    t[1].right = cRasterFixedLine(cRasterFixedPoint(b, a), cRasterFixedPoint(d, c));
+    t[2].top = c;
+    t[2].bottom = d;
+    t[2].left = cRasterFixedLine(cRasterFixedPoint(a, b), cRasterFixedPoint(c, d));
+    t[2].right = cRasterFixedLine(cRasterFixedPoint(d, c), cRasterFixedPoint(c, d));
+    cTrapMask m(RASTER_COMP_A8, 14, 14);
+    rasterAddTrapezoids(m.image(), 0, 0, t, 3);
+    uint32 want[14 * 14];
+    for (uint32 i = 0; i < 14 * 14; i++)
+        want[i] = 0;
+    for (uint32 y = 0; y < 14; y++)
+    {
+        for (uint32 x = 0; x < 14; x++)
+        {
+            int32 dd = (int32)x - (int32)y;
+            uint32 v = 0;
+            if (dd == 0)
+                v = 255;
+            else if (dd == 1 || dd == -1)
+                v = 212;
+            else if (dd == 2 || dd == -2)
+                v = 21;
+            want[y * 14 + x] = v;
+        }
+    }
+    // The ends of the diagonal and the corner pixels next to them.
+    want[0 * 14 + 0] = 0;
+    want[0 * 14 + 1] = 0;
+    want[0 * 14 + 2] = 9;
+    want[1 * 14 + 0] = 0;
+    want[1 * 14 + 1] = 127;
+    want[2 * 14 + 0] = 12;
+    want[2 * 14 + 2] = 255;
+    want[3 * 14 + 12] = 0;
+    want[11 * 14 + 13] = 12;
+    want[12 * 14 + 12] = 128;
+    want[12 * 14 + 13] = 0;
+    want[13 * 14 + 11] = 9;
+    want[13 * 14 + 12] = 0;
+    want[13 * 14 + 13] = 0;
+    TESTS_ASSERT(m.equals(want));
+}
+
+// A trapezoid whose left line starts below its top: the line's first point is at y = 6 and the trapezoid's top at
+// y = 4, so the edge is extrapolated up to the first sample rows (the negative step of the edge walk). Top 4,
+// bottom 20, left (10, 6) - (14, 30), right (18, 4) - (18, 20). The expected coverage is that of pixman 0.40's
+// pixman_rasterize_trapezoid for the same trapezoid. Per row 4..19: the left pixel and its coverage; the pixels
+// after it up to 17 are full, the others are empty.
+void test_edge_walk_below_top()
+{
+    const int32 W = 24;
+    const int32 H = 24;
+    cRasterFixedTrapezoid t;
+    t.top = 4 * ONE;
+    t.bottom = 20 * ONE;
+    t.left = cRasterFixedLine(cRasterFixedPoint(10 * ONE, 6 * ONE), cRasterFixedPoint(14 * ONE, 30 * ONE));
+    t.right = cRasterFixedLine(cRasterFixedPoint(18 * ONE, 4 * ONE), cRasterFixedPoint(18 * ONE, 20 * ONE));
+    const uint32 leftX[16] = { 9, 9, 10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12 };
+    const uint32 leftV[16] = { 63, 21, 234, 192, 149, 106, 63, 21, 234, 192, 149, 106, 63, 21, 234, 192 };
+    uint32 want[24 * 24];
+    for (int32 y = 0; y < H; y++)
+        for (int32 x = 0; x < W; x++)
+        {
+            uint32 v = 0;
+            if ((y >= 4) && (y < 20))
+            {
+                const uint32 xl = leftX[y - 4];
+                if ((uint32)x == xl)
+                    v = leftV[y - 4];
+                else if (((uint32)x > xl) && (x <= 17))
+                    v = 255;
+            }
+            want[y * W + x] = v;
+        }
+    cTrapMask m(RASTER_COMP_A8, W, H);
+    rasterAddTrapezoids(m.image(), 0, 0, &t, 1);
+    TESTS_ASSERT(m.equals(want));
+}
+
 class cTestRasterTrapezoid : public cTestObject
 {
 public:
@@ -459,6 +552,8 @@ public:
     {
         test_full_pixels();
         test_half_pixels();
+        test_edge_walk();
+        test_edge_walk_below_top();
         test_triangle_table();
         test_degenerate();
         test_saturation();
