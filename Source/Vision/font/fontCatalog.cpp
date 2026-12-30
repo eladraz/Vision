@@ -249,7 +249,7 @@ uint32 fontParseFontsDir(const cArray<uint8>& text, const cString& dir, cArray<c
     return added;
 }
 
-cFontCatalog::cFontCatalog()
+cFontCatalog::cFontCatalog() : m_integerScaling(false)
 {
 }
 

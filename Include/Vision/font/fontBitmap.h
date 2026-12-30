@@ -117,6 +117,17 @@ public:
     // build the Latin-1 index. Call once after the last addGlyph().
     void finish();
 
+    /*
+     * Replace the content with 'source' scaled by the integer 'factor' (>= 1):
+     * every source pixel becomes a factor x factor block. Advances, glyph boxes
+     * and offsets and the bounding box are multiplied; so are the pixel-valued
+     * properties (FONT_ASCENT, FONT_DESCENT, PIXEL_SIZE, UNDERLINE_POSITION,
+     * UNDERLINE_THICKNESS, X_HEIGHT, AVERAGE_WIDTH). The values that the getters
+     * derive from fallbacks are stored explicitly, so the scaled strike reports
+     * the scaled metrics exactly. Other properties are copied. Calls finish().
+     */
+    void setScaled(const cBitmapFont& source, int32 factor);
+
     ////////////////////////////////////////////////////////////////////////
     // Queries
 

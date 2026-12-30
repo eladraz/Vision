@@ -198,6 +198,84 @@ void cBitmapFont::finish()
     }
 }
 
+// The properties that hold pixel values (AVERAGE_WIDTH is in tenths of a pixel).
+static bool isPixelProperty(const cString& name)
+{
+    static const char* const kNames[] = { "FONT_ASCENT", "FONT_DESCENT", "PIXEL_SIZE",
+        "UNDERLINE_POSITION", "UNDERLINE_THICKNESS", "X_HEIGHT", "AVERAGE_WIDTH" };
+    for (uint32 i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++)
+        if (name == cString(kNames[i]))
+            return true;
+    return false;
+}
+
+void cBitmapFont::setScaled(const cBitmapFont& source, int32 factor)
+{
+    clear();
+    int32 k = (factor < 1) ? 1 : factor;
+    setName(source.m_name);
+    setBoundingBox(source.m_bboxW * k, source.m_bboxH * k, source.m_bboxX * k, source.m_bboxY * k);
+    for (uint32 i = 0; i < source.m_intNames.getSize(); i++)
+    {
+        int32 value = source.m_intValues[i];
+        if (isPixelProperty(source.m_intNames[i]))
+            value *= k;
+        setIntProperty(source.m_intNames[i], value);
+    }
+    for (uint32 i = 0; i < source.m_strNames.getSize(); i++)
+        setStringProperty(source.m_strNames[i], source.m_strValues[i]);
+
+    // Derived values, stored explicitly so the scaled strike does not fall back to unscaled fields.
+    setIntProperty(XSTL_STRING("FONT_ASCENT"), source.getAscent() * k);
+    setIntProperty(XSTL_STRING("FONT_DESCENT"), source.getDescent() * k);
+    setIntProperty(XSTL_STRING("PIXEL_SIZE"), source.getPixelSize() * k);
+    int32 em = source.getPixelSize();
+    int32 thickness = 0;
+    if (!source.getIntProperty(XSTL_STRING("UNDERLINE_THICKNESS"), thickness) || thickness < 1)
+        thickness = (em / 12 > 1) ? em / 12 : 1;
+    int32 position = 1;
+    source.getIntProperty(XSTL_STRING("UNDERLINE_POSITION"), position);
+    setIntProperty(XSTL_STRING("UNDERLINE_THICKNESS"), thickness * k);
+    setIntProperty(XSTL_STRING("UNDERLINE_POSITION"), position * k);
+    int32 averageWidth = 0;
+    if (!source.getIntProperty(XSTL_STRING("AVERAGE_WIDTH"), averageWidth))
+    {
+        cString text;
+        if (fontXlfdField(source.m_name, 12, text) && fontParseDecimal(text, averageWidth) && averageWidth > 0)
+            setIntProperty(XSTL_STRING("AVERAGE_WIDTH"), averageWidth * k);
+    }
+
+    for (uint32 i = 0; i < source.m_glyphs.getSize(); i++)
+    {
+        const cBitmapGlyph& g = source.m_glyphs[i];
+        int32 w = g.width * k;
+        int32 h = g.height * k;
+        uint32 rowBytes = (uint32)((w + 7) / 8);
+        cArray<uint8> rows;
+        if (w > 0 && h > 0)
+        {
+            rows.changeSize(rowBytes * (uint32)h, (uint8)0);
+            const uint8* bits = source.getBits(g);
+            for (int32 y = 0; y < g.height; y++)
+                for (int32 x = 0; x < g.width; x++)
+                {
+                    if (((bits[y * g.rowBytes() + (x >> 3)] >> (7 - (x & 7))) & 1) == 0)
+                        continue;
+                    for (int32 dy = 0; dy < k; dy++)
+                        for (int32 dx = 0; dx < k; dx++)
+                        {
+                            int32 px = x * k + dx;
+                            rows[(uint32)(y * k + dy) * rowBytes + (uint32)(px >> 3)] |=
+                                (uint8)(0x80 >> (px & 7));
+                        }
+                }
+        }
+        addGlyph(g.code, g.advance * k, w, h, g.xoff * k, g.yoff * k,
+                 rows.getSize() ? rows.getBuffer() : NULL);
+    }
+    finish();
+}
+
 const cBitmapGlyph& cBitmapFont::getGlyphAt(uint32 index) const
 {
     if (index >= m_glyphs.getSize())

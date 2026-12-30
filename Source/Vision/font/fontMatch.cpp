@@ -232,6 +232,30 @@ bool cFontCatalog::match(const cFontLogFont& request, cFontMatch& result)
     return true;
 }
 
+// round(a / b) for positive values, halves up.
+static int32 roundedRatio(int64 a, int64 b)
+{
+    return (int32)((2 * a + b) / (2 * b));
+}
+
+int32 cFontCatalog::integerScaleFactor(const cFontLogFont& request, const cBitmapFont& strike)
+{
+    int64 k = 1;
+    if (request.lfHeight > 0)
+    {
+        int32 cell = strike.getAscent() + strike.getDescent();
+        if (cell > 0)
+            k = roundedRatio(request.lfHeight, cell);
+    }
+    else if (request.lfHeight < 0)
+    {
+        int32 em = strike.getPixelSize();
+        if (em > 0)
+            k = roundedRatio(-(int64)request.lfHeight, em);
+    }
+    return (k < 1) ? 1 : (int32)k;
+}
+
 cSmartPtr<cRasterFont> cFontCatalog::createFont(const cFontLogFont& request)
 {
     cSmartPtr<cRasterFont> none;
@@ -250,6 +274,16 @@ cSmartPtr<cRasterFont> cFontCatalog::createFont(const cFontLogFont& request)
         {
             m_entries[result.entryIndex].cellHeight = -1;
             continue;
+        }
+        if (m_integerScaling)
+        {
+            int32 k = integerScaleFactor(request, *strike);
+            if (k > 1)
+            {
+                cSmartPtr<cBitmapFont> scaled(new cBitmapFont());
+                scaled->setScaled(*strike, k);
+                strike = scaled;
+            }
         }
         cFontAlias alias;
         uint8 charSet = RASTER_ANSI_CHARSET;

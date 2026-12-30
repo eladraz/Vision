@@ -213,6 +213,23 @@ public:
     // on a corrupt file.
     cSmartPtr<cBitmapFont> loadStrike(uint32 index);
 
+    /*
+     * Integer scaling of the bitmap strikes (default OFF; then createFont draws
+     * the native strike). When ON, createFont draws the matched strike scaled by
+     * k = integerScaleFactor(request, strike): every pixel becomes a k x k block
+     * and the metrics scale with it. The match itself is unchanged, so a native
+     * size always wins over scaling. Only createFont is affected.
+     */
+    void setIntegerScaling(bool enable) { m_integerScaling = enable; }
+    bool getIntegerScaling() const { return m_integerScaling; }
+
+    /*
+     * k = round(requested height / strike height), at least 1. A positive
+     * lfHeight is compared with the cell height (ascent + descent), a negative
+     * one with the character height (the pixel size); 0 gives 1.
+     */
+    static int32 integerScaleFactor(const cFontLogFont& request, const cBitmapFont& strike);
+
     ////////////////////////////////////////////////////////////////////////
     // Enumeration (EnumFontFamilies / EnumFonts)
 
@@ -249,6 +266,7 @@ private:
 
     cArray<cFontEntry> m_entries;
     cArray< cSmartPtr<cBitmapFont> > m_strikes;     // parallel to m_entries, NULL = not loaded
+    bool m_integerScaling;                          // setIntegerScaling()
 };
 
 #endif // __TBA_STL_VISION_FONT_FONTCATALOG_H

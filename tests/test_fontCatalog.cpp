@@ -47,6 +47,7 @@
 #include "xStl/stream/ioStream.h"
 #include "Vision/font/fontCatalog.h"
 #include "Vision/font/internal/fontInternal.h"
+#include "Vision/font/fontText.h"
 #include "tests.h"
 
 // A catalog entry of a family for the mock catalogs (no file, cell height set).
@@ -326,6 +327,228 @@ static void test_createFontFromFile()
     TESTS_ASSERT(catalog.loadStrike(index).getPointer() == first->getStrike().getPointer());
 }
 
+// The cell height (ascent + descent) of the strike of an entry.
+static int32 cellOf(cFontCatalog& catalog, uint32 index)
+{
+    cSmartPtr<cBitmapFont> strike = catalog.loadStrike(index);
+    return strike->getAscent() + strike->getDescent();
+}
+
+static cFontLogFont sizedRequest(const char* face, int32 height, bool underline, uint32 weight)
+{
+    cFontLogFont r = request(face, height, weight);
+    r.lfUnderline = underline;
+    return r;
+}
+
+static void test_scaleFactor()
+{
+    cFontCatalog catalog;
+    uint32 index = catalog.addFontFile(cString("data/vtest.bdf"));
+    cSmartPtr<cBitmapFont> strike = catalog.loadStrike(index);
+    TESTS_ASSERT(strike->getAscent() + strike->getDescent() == 8);
+    // Cell height 8: k = round(h / 8), halves up, never below 1.
+    static const struct { int32 height; int32 k; } cells[] =
+        { { 0, 1 }, { 4, 1 }, { 8, 1 }, { 11, 1 }, { 12, 2 }, { 16, 2 }, { 20, 3 }, { 24, 3 }, { 28, 4 } };
+    for (uint32 i = 0; i < sizeof(cells) / sizeof(cells[0]); i++)
+        TESTS_ASSERT(cFontCatalog::integerScaleFactor(request("vtest", cells[i].height), *strike) == cells[i].k);
+    // Negative heights are character (pixel size 7) heights.
+    TESTS_ASSERT(cFontCatalog::integerScaleFactor(request("vtest", -7), *strike) == 1);
+    TESTS_ASSERT(cFontCatalog::integerScaleFactor(request("vtest", -14), *strike) == 2);
+    TESTS_ASSERT(cFontCatalog::integerScaleFactor(request("vtest", -21), *strike) == 3);
+}
+
+// The metrics, advances and glyph boxes of the 2x and 3x font are the native ones times k.
+static void checkScaledMetrics(cFontCatalog& catalog, uint32 index, const char* face)
+{
+    int32 cell = cellOf(catalog, index);
+    catalog.setIntegerScaling(false);
+    cSmartPtr<cRasterFont> native = catalog.createFont(sizedRequest(face, cell, false, 0));
+    TESTS_ASSERT(!native.isEmpty());
+    catalog.setIntegerScaling(true);
+    const cFontMetrics& m = native->getMetrics();
+    for (int32 k = 2; k <= 3; k++)
+    {
+        cSmartPtr<cRasterFont> big = catalog.createFont(sizedRequest(face, cell * k, false, 0));
+        TESTS_ASSERT(!big.isEmpty() && big->getStrike().getPointer() != native->getStrike().getPointer());
+        TESTS_ASSERT(big->getStrike()->getGlyphCount() == native->getStrike()->getGlyphCount());
+        const cFontMetrics& b = big->getMetrics();
+        TESTS_ASSERT(b.tmHeight == k * m.tmHeight && b.tmAscent == k * m.tmAscent && b.tmDescent == k * m.tmDescent);
+        TESTS_ASSERT(b.tmInternalLeading == k * m.tmInternalLeading);
+        TESTS_ASSERT(b.tmMaxCharWidth == k * m.tmMaxCharWidth && b.tmWeight == m.tmWeight && b.tmOverhang == 0);
+        // The rounded lowercase mean of the scaled advances is within a pixel of k times the native one.
+        TESTS_ASSERT(b.tmAveCharWidth - k * m.tmAveCharWidth <= 1 && k * m.tmAveCharWidth - b.tmAveCharWidth <= 1);
+        TESTS_ASSERT(big->getUnderlineTop() == k * native->getUnderlineTop());
+        TESTS_ASSERT(big->getLineThickness() == k * native->getLineThickness());
+        static const char kChars[] = "Hilxg ";
+        for (uint32 i = 0; i + 1 < sizeof(kChars); i++)
+        {
+            uint32 c = (uint8)kChars[i];
+            const cBitmapGlyph* gn = native->mapChar(c);
+            const cBitmapGlyph* gb = big->mapChar(c);
+            TESTS_ASSERT(gn != NULL && gb != NULL);
+            TESTS_ASSERT(big->getAdvance(c) == k * native->getAdvance(c));
+            TESTS_ASSERT(gb->width == k * gn->width && gb->height == k * gn->height);
+            TESTS_ASSERT(gb->xoff == k * gn->xoff && gb->yoff == k * gn->yoff);
+        }
+    }
+}
+
+// The red pixels of a surface.
+static uint32 countPixels(const cRasterSurface& s, pixelFormat red)
+{
+    uint32 n = 0;
+    for (uint32 y = 0; y < s.getHeight(); y++)
+        for (uint32 x = 0; x < s.getWidth(); x++)
+        {
+            pixelFormat v = 0;
+            s.peekPixel(x, y, v);
+            if (v == red)
+                n++;
+        }
+    return n;
+}
+
+// A green surface of w x h pixels.
+static void blankSurface(cRasterSurface& s, uint32 w, uint32 h)
+{
+    s.createOwned(w, h, cRasterFormat::makeMasks(32, 0xFF0000, 0xFF00, 0xFF, 0));
+    s.fillAll(s.pixelFromRGB(0, 255, 0));
+}
+
+// Draw an ASCII string with the font in red on the green surface, transparent, top left at (x, y).
+static void drawAscii(cRasterSurface& s, const cSmartPtr<cRasterFont>& font, int32 x, int32 y, const char* text)
+{
+    cRasterTextState state;
+    state.font = font;
+    state.textPixel = s.pixelFromRGB(255, 0, 0);
+    state.bkMode = RASTER_TEXT_TRANSPARENT;
+    state.align = RASTER_TA_LEFT | RASTER_TA_TOP;
+    cArray<char16> units;
+    for (const char* p = text; *p != 0; p++)
+        units.append((char16)(uint8)*p);
+    TESTS_ASSERT(rasterTextOut(s, state, x, y, units.getBuffer(), units.getSize()));
+}
+
+// The native drawing at (x, y) scaled by k: every native red pixel is a k x k red block of the
+// scaled drawing, which has no other red pixel.
+static void expectBlockScaled(const cRasterSurface& native, const cRasterSurface& scaled, uint32 k)
+{
+    pixelFormat red = native.pixelFromRGB(255, 0, 0);
+    uint32 lit = 0;
+    for (uint32 y = 0; y < native.getHeight(); y++)
+        for (uint32 x = 0; x < native.getWidth(); x++)
+        {
+            pixelFormat v = 0;
+            native.peekPixel(x, y, v);
+            bool isRed = (v == red);
+            if (isRed)
+                lit++;
+            for (uint32 dy = 0; dy < k; dy++)
+                for (uint32 dx = 0; dx < k; dx++)
+                {
+                    pixelFormat w = 0;
+                    scaled.peekPixel(k * x + dx, k * y + dy, w);
+                    TESTS_ASSERT((w == red) == isRed);
+                }
+        }
+    TESTS_ASSERT(lit > 0);
+    TESTS_ASSERT(countPixels(scaled, red) == k * k * lit);
+}
+
+// Renders "Hi" natively at (4, 4) and scaled by k at (4k, 4k): the drawings are block-equal.
+static void checkScaledRendering(cFontCatalog& catalog, uint32 index, const char* face, bool underline)
+{
+    int32 cell = cellOf(catalog, index);
+    catalog.setIntegerScaling(false);
+    cSmartPtr<cRasterFont> native = catalog.createFont(sizedRequest(face, cell, underline, 0));
+    catalog.setIntegerScaling(true);
+    for (uint32 k = 2; k <= 3; k++)
+    {
+        cSmartPtr<cRasterFont> big = catalog.createFont(sizedRequest(face, cell * (int32)k, underline, 0));
+        TESTS_ASSERT(!big.isEmpty());
+        cRasterSurface s1, s2;
+        blankSurface(s1, 40, 24);
+        blankSurface(s2, 40 * k, 24 * k);
+        drawAscii(s1, native, 4, 4, "Hi");
+        drawAscii(s2, big, 4 * (int32)k, 4 * (int32)k, "Hi");
+        expectBlockScaled(s1, s2, k);
+    }
+}
+
+// Bold synthesis on a scaled strike: one device pixel more per advance, as on the native strike.
+static void checkScaledBold(cFontCatalog& catalog, uint32 index, const char* face)
+{
+    int32 cell = cellOf(catalog, index);
+    catalog.setIntegerScaling(false);
+    cSmartPtr<cRasterFont> native = catalog.createFont(sizedRequest(face, cell, false, RASTER_FW_BOLD));
+    TESTS_ASSERT(!native.isEmpty() && (native->getSynth() & RASTER_SYNTH_BOLD) != 0);
+    catalog.setIntegerScaling(true);
+    for (int32 k = 2; k <= 3; k++)
+    {
+        cSmartPtr<cRasterFont> big = catalog.createFont(sizedRequest(face, cell * k, false, RASTER_FW_BOLD));
+        TESTS_ASSERT(!big.isEmpty() && (big->getSynth() & RASTER_SYNTH_BOLD) != 0);
+        TESTS_ASSERT(big->getMetrics().tmOverhang == 1 && big->getMetrics().tmWeight == RASTER_FW_BOLD);
+        TESTS_ASSERT(big->getMetrics().tmMaxCharWidth == k * (native->getMetrics().tmMaxCharWidth - 1) + 1);
+        TESTS_ASSERT(big->getAdvance('H') - 1 == k * (native->getAdvance('H') - 1));
+        TESTS_ASSERT(big->getAdvance('i') - 1 == k * (native->getAdvance('i') - 1));
+    }
+}
+
+// With the option off (the default) the font is the native strike and draws its bytes, at any height.
+static void checkScalingOff(cFontCatalog& catalog, uint32 index, const char* face)
+{
+    TESTS_ASSERT(!catalog.getIntegerScaling());
+    int32 cell = cellOf(catalog, index);
+    static const int32 heights[] = { 6, 10, 12, 16, 24, 2 };
+    for (uint32 i = 0; i < sizeof(heights) / sizeof(heights[0]) + 1; i++)
+    {
+        int32 height = (i < sizeof(heights) / sizeof(heights[0])) ? heights[i] : cell;
+        cSmartPtr<cRasterFont> font = catalog.createFont(sizedRequest(face, height, false, 0));
+        TESTS_ASSERT(!font.isEmpty());
+        TESTS_ASSERT(font->getStrike().getPointer() == catalog.loadStrike(index).getPointer());
+        cSmartPtr<cRasterFont> reference = cRasterFont::create(catalog.loadStrike(index), 0,
+                                                               cString(face), 0);
+        cRasterSurface s1, s2;
+        blankSurface(s1, 40, 24);
+        blankSurface(s2, 40, 24);
+        drawAscii(s1, font, 4, 4, "Hi");
+        drawAscii(s2, reference, 4, 4, "Hi");
+        TESTS_ASSERT(countPixels(s1, s1.pixelFromRGB(255, 0, 0)) > 0);
+        for (uint32 y = 0; y < s1.getHeight(); y++)
+            for (uint32 x = 0; x < s1.getWidth(); x++)
+            {
+                pixelFormat a = 0, b = 0;
+                s1.peekPixel(x, y, a);
+                s2.peekPixel(x, y, b);
+                TESTS_ASSERT(a == b);
+            }
+    }
+}
+
+// Scaling checks on every kind of strike: built-in, PCF file and BDF file.
+static void test_scaledStrikes()
+{
+    static const char* const kFiles[] = { "data/vtest.bdf", "data/vtest_le.pcf" };
+    for (uint32 i = 0; i < sizeof(kFiles) / sizeof(kFiles[0]); i++)
+    {
+        cFontCatalog catalog;
+        uint32 index = catalog.addFontFile(cString(kFiles[i]));
+        checkScalingOff(catalog, index, "");
+        checkScaledMetrics(catalog, index, "");
+        checkScaledRendering(catalog, index, "", false);
+        checkScaledRendering(catalog, index, "", true);
+        checkScaledBold(catalog, index, "");
+    }
+    cFontCatalog builtin;
+    uint32 index = builtin.addBuiltin();
+    checkScalingOff(builtin, index, "");
+    checkScaledMetrics(builtin, index, "");
+    checkScaledRendering(builtin, index, "", false);
+    checkScaledRendering(builtin, index, "", true);
+    checkScaledBold(builtin, index, "");
+}
+
 class cTestFontCatalog : public cTestObject
 {
 public:
@@ -339,6 +562,8 @@ public:
         test_matching();
         test_enumFontsSizes();
         test_createFontFromFile();
+        test_scaleFactor();
+        test_scaledStrikes();
     }
 
     // Return the name of the module
