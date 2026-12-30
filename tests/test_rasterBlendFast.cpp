@@ -488,6 +488,8 @@ struct oImage
     RasterCompRepeat repeat;
     bool solid;
     uint32 solidValue;
+    // A gradient source: sampled by the copied sampler (oGradientAt), not from pixels.
+    const cRasterCompImage* grad;
 };
 
 // The reference mapCoordinate() of the engine.
@@ -555,10 +557,295 @@ uint32 oReadImage(const oImage& img, uint32 x, uint32 y)
     return 0;
 }
 
-uint32 oSample(const oImage& img, int64 x, int64 y)
+// The gradient sampler of rasterComposite(), copied with its helpers: a gradient source is
+// sampled at each pixel with the span start of the piece (spanX), as the engine does. The
+// gradient sources have no transform.
+const int64 FIX_ONE = 65536;
+
+// atan2(y, x) in radians, by reduction to atan(r) with r in [0, 1], then a series.
+double atan2D(double y, double x)
+{
+    const double PI = 3.14159265358979323846;
+    double p = (y < 0) ? -y : y;
+    double q = (x < 0) ? -x : x;
+    if ((p == 0.0) && (q == 0.0))
+        return 0.0;
+    double mx = (p > q) ? p : q;
+    double mn = (p > q) ? q : p;
+    double r = mn / mx;
+    double base = 0.0;
+    if (r > 0.41421356237309503)
+    {
+        r = (r - 1.0) / (r + 1.0);
+        base = PI / 4;
+    }
+    double sum = 0.0;
+    double term = r;
+    double r2 = r * r;
+    for (int n = 0; n < 40; n++)
+    {
+        sum += ((n & 1) ? -term : term) / (2 * n + 1);
+        term *= r2;
+    }
+    double a = base + sum;
+    if (p > q)
+        a = PI / 2 - a;
+    if (x < 0)
+        a = PI - a;
+    if (y < 0)
+        a = -a;
+    return a;
+}
+
+// Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
+bool gradientRepeat(RasterCompRepeat repeat, int64& t)
+{
+    switch (repeat)
+    {
+    case RASTER_COMP_REPEAT_NONE:
+        return (t >= 0) && (t <= FIX_ONE);
+    case RASTER_COMP_REPEAT_PAD:
+        if (t < 0)
+            t = 0;
+        if (t > FIX_ONE)
+            t = FIX_ONE;
+        return true;
+    case RASTER_COMP_REPEAT_NORMAL:
+        t &= 0xFFFF;
+        return true;
+    case RASTER_COMP_REPEAT_REFLECT:
+        t &= 0x1FFFF;
+        if (t > FIX_ONE)
+            t = 2 * FIX_ONE - t;
+        return true;
+    }
+    return false;
+}
+
+// A stop channel (16 bit) scaled to 0..255 as a float, the way the reference compositor reads it.
+float stopLevel(uint32 channel16)
+{
+    return (float)channel16 * (1.0f / 257.0f);
+}
+
+// The colour at t (16.16) of a sorted stop list with count > 0, premultiplied 8 bit ARGB. The stops are blended in
+// straight alpha in single-precision floats (slope and offset per segment, evaluated at t), then the colour channels are
+// scaled by the blended alpha and rounded half up. The ends beyond the first and the last stop depend on the repeat
+// mode: the end colours extend (PAD, REFLECT), the list wraps (NORMAL), or the colour is transparent (NONE). t is
+// already mapped into 0..65536 by gradientRepeat.
+uint32 gradientColor(const cArray<RasterGradientStop>& stops, int64 t, RasterCompRepeat repeat)
+{
+    const int64 NEG_INF = -2147483647LL - 1;
+    const int64 POS_INF = 2147483647LL;
+    int32 n = (int32)stops.getSize();
+    int32 right = n;
+    for (int32 i = 0; i < n; i++)
+    {
+        if (t < stops[i].position)
+        {
+            right = i;
+            break;
+        }
+    }
+    int32 left = right - 1;
+    if (repeat == RASTER_COMP_REPEAT_NONE && (left < 0 || right >= n))
+        return 0;
+
+    // The positions and colours of the segment ends; the entries -1 and n are the sentinels.
+    int64 leftX, rightX;
+    const RasterGradientStop* leftC;
+    const RasterGradientStop* rightC;
+    if (left < 0)
+    {
+        leftC = &stops[(repeat == RASTER_COMP_REPEAT_NORMAL) ? n - 1 : 0];
+        leftX = (repeat == RASTER_COMP_REPEAT_NORMAL) ? (int64)stops[n - 1].position - FIX_ONE : NEG_INF;
+    }
+    else
+    {
+        leftC = &stops[left];
+        leftX = stops[left].position;
+    }
+    if (right >= n)
+    {
+        rightC = &stops[(repeat == RASTER_COMP_REPEAT_NORMAL) ? 0 : n - 1];
+        rightX = (repeat == RASTER_COMP_REPEAT_NORMAL) ? (int64)stops[0].position + FIX_ONE : POS_INF;
+    }
+    else
+    {
+        rightC = &stops[right];
+        rightX = stops[right].position;
+    }
+
+    float la = stopLevel(leftC->alpha), lr = stopLevel(leftC->red);
+    float lg = stopLevel(leftC->green), lb = stopLevel(leftC->blue);
+    float ra = stopLevel(rightC->alpha), rr = stopLevel(rightC->red);
+    float rg = stopLevel(rightC->green), rb = stopLevel(rightC->blue);
+    float lx = (float)leftX * (1.0f / 65536.0f);
+    float rx = (float)rightX * (1.0f / 65536.0f);
+
+    float as, rs, gs, bs, ab, rbase, gb, bb;
+    if ((rx - lx == 0.0f) || leftX == NEG_INF || rightX == POS_INF)
+    {
+        as = rs = gs = bs = 0.0f;
+        ab = (la + ra) / 510.0f;
+        rbase = (lr + rr) / 510.0f;
+        gb = (lg + rg) / 510.0f;
+        bb = (lb + rb) / 510.0f;
+    }
+    else
+    {
+        float wRec = 1.0f / (rx - lx);
+        ab = (la * rx - ra * lx) * wRec * (1.0f / 255.0f);
+        rbase = (lr * rx - rr * lx) * wRec * (1.0f / 255.0f);
+        gb = (lg * rx - rg * lx) * wRec * (1.0f / 255.0f);
+        bb = (lb * rx - rb * lx) * wRec * (1.0f / 255.0f);
+        as = (ra - la) * wRec * (1.0f / 255.0f);
+        rs = (rr - lr) * wRec * (1.0f / 255.0f);
+        gs = (rg - lg) * wRec * (1.0f / 255.0f);
+        bs = (rb - lb) * wRec * (1.0f / 255.0f);
+    }
+    float y = (float)t * (1.0f / 65536.0f);
+    float fa = 255.0f * (as * y + ab);
+    float fr = fa * (rs * y + rbase);
+    float fg = fa * (gs * y + gb);
+    float fb = fa * (bs * y + bb);
+    return (((uint32)(fa + 0.5f) << 24) & 0xFF000000u) | (((uint32)(fr + 0.5f) << 16) & 0x00FF0000u) |
+           (((uint32)(fg + 0.5f) << 8) & 0x0000FF00u) | ((uint32)(fb + 0.5f) & 0x000000FFu);
+}
+
+// The linear walk of a span: the parameter t0 (16.16, before the repeat mode) at the transformed point (fx, fy) and the
+// increment inc per pixel, so the pixel i of the span has t = t0 + trunc(inc * i). A zero-length gradient has t = 0.
+struct cLinearWalk
+{
+    int64 t0;
+    double inc;
+};
+
+cLinearWalk linearWalk(const int32* g, int64 fx, int64 fy, int64 unitX, int64 unitY)
+{
+    cLinearWalk w;
+    w.t0 = 0;
+    w.inc = 0.0;
+    int64 dx = (int64)g[2] - g[0];
+    int64 dy = (int64)g[3] - g[1];
+    int64 l = (dx * dx) + (dy * dy);
+    if (l != 0)
+    {
+        double invden = (double)FIX_ONE * (double)FIX_ONE / ((double)l * (double)FIX_ONE);
+        double num = (double)((dx * fx) + (dy * fy)) - (double)((dx * g[0]) + (dy * g[1]));
+        w.t0 = (int64)(num * invden);
+        w.inc = (double)((dx * unitX) + (dy * unitY)) * invden;
+    }
+    return w;
+}
+
+// Gradient colour at the transformed point (fx, fy), 16.16 in gradient space. For a linear gradient (fx, fy) is the first
+// pixel of the scanline span, (unitX, unitY) the gradient-space step of one pixel to the right and step the pixel index
+// within the span; the other kinds are sampled at (fx, fy) itself.
+uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy, int64 unitX, int64 unitY, int64 step)
+{
+    const int32* g = img.getGeometry();
+    const cArray<RasterGradientStop>& stops = img.getStops();
+    if (stops.getSize() == 0)
+        return 0;
+    RasterCompRepeat repeat = img.getRepeat();
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_LINEAR)
+    {
+        // The reference walks a scanline from its first pixel: t0 at that pixel and t0 + trunc(inc * i) at the i-th one.
+        const cLinearWalk w = linearWalk(g, fx, fy, unitX, unitY);
+        int64 t = w.t0 + (int64)(w.inc * (double)step);
+        if (!gradientRepeat(repeat, t))
+            return 0;
+        return gradientColor(stops, t, repeat);
+    }
+
+    const double scale = 1.0 / FIX_ONE;
+    double px = fx * scale;
+    double py = fy * scale;
+
+    if (img.getGradient() == RASTER_COMP_GRADIENT_RADIAL)
+    {
+        double c1x = g[0] * scale, c1y = g[1] * scale, r1 = g[2] * scale;
+        double c2x = g[3] * scale, c2y = g[4] * scale, r2 = g[5] * scale;
+        double cdx = c2x - c1x, cdy = c2y - c1y, dr = r2 - r1;
+        double pdx = px - c1x, pdy = py - c1y;
+        double A = cdx * cdx + cdy * cdy - dr * dr;
+        double B = pdx * cdx + pdy * cdy + r1 * dr;
+        double C = pdx * pdx + pdy * pdy - r1 * r1;
+        double s[2];
+        int roots = 0;
+        if ((A < 1e-12) && (A > -1e-12))
+        {
+            if (B != 0.0)
+                s[roots++] = C / (2.0 * B);
+        }
+        else
+        {
+            double disc = B * B - A * C;
+            if (disc >= 0.0)
+            {
+                double sq = oracle::sqrtD(disc);
+                s[roots++] = (B + sq) / A;
+                s[roots++] = (B - sq) / A;
+                if (s[0] < s[1])
+                {
+                    double tmp = s[0];
+                    s[0] = s[1];
+                    s[1] = tmp;
+                }
+            }
+        }
+        // The larger root first. A root with r(s) < 0 is not a circle, and with repeat
+        // NONE a root outside [0, 1] is transparent, so the smaller root is tried then.
+        for (int i = 0; i < roots; i++)
+        {
+            if (r1 + s[i] * dr < 0.0)
+                continue;
+            int64 t = (int64)(s[i] * FIX_ONE);
+            if ((double)t > s[i] * FIX_ONE)
+                t--;
+            if (!gradientRepeat(repeat, t))
+                continue;
+            return gradientColor(stops, t, repeat);
+        }
+        return 0;
+    }
+
+    // CONICAL: the counter-clockwise angle of (p - c) on the screen in turns, minus the
+    // start angle, modulo one turn. Y grows downwards, so the y difference is negated.
+    const double PI = 3.14159265358979323846;
+    double ang = atan2D(-(py - g[1] * scale), px - g[0] * scale) / (2.0 * PI);
+    double start = (double)g[2] * scale / 360.0;
+    double u = ang - start;
+    double fl = (double)(int64)u;
+    if (fl > u)
+        fl -= 1.0;
+    u -= fl;
+    int64 t = (int64)(u * FIX_ONE);
+    if (t < 0)
+        t = 0;
+    if (t > FIX_ONE - 1)
+        t = FIX_ONE - 1;
+    return gradientColor(stops, t, repeat);
+}
+
+// The value of a gradient source at the destination-relative point (x, y), spanX as sampleAt().
+uint32 oGradientAt(const cRasterCompImage& img, int64 x, int64 y, int64 spanX)
+{
+    const bool linear = (img.getGradient() == RASTER_COMP_GRADIENT_LINEAR);
+    const int64 baseX = linear ? spanX : x;
+    const int64 fx = (baseX << 16) + FIX_ONE / 2;
+    const int64 fy = (y << 16) + FIX_ONE / 2;
+    return gradientSample(img, fx, fy, FIX_ONE, 0, linear ? x - spanX : 0);
+}
+
+uint32 oSample(const oImage& img, int64 x, int64 y, int64 spanX)
 {
     if (img.solid)
         return img.solidValue;
+    if (img.grad != NULL)
+        return oGradientAt(*img.grad, x, y, spanX);
     uint32 ix = 0;
     uint32 iy = 0;
     if (!oMapCoordinate(x, img.width, img.repeat, ix))
@@ -582,10 +869,12 @@ void oracleComposite(RasterPictOp op, const oImage& src, int32 srcX, int32 srcY,
         for (int32 y = part.top; y < part.bottom; y++)
             for (int32 x = part.left; x < part.right; x++)
             {
-                uint32 s = oSample(src, (int64)x - dstX + srcX, (int64)y - dstY + srcY);
+                uint32 s = oSample(src, (int64)x - dstX + srcX, (int64)y - dstY + srcY,
+                                   (int64)part.left - dstX + srcX);
                 uint32 m = 0;
                 if (hasMask)
-                    m = oSample(*mask, (int64)x - dstX + maskX, (int64)y - dstY + maskY);
+                    m = oSample(*mask, (int64)x - dstX + maskX, (int64)y - dstY + maskY,
+                                (int64)part.left - dstX + maskX);
                 uint32 d = oReadImage(dst, (uint32)x, (uint32)y);
                 uint32 v = oracle::combine(op, s, d, hasMask, m, perChannel);
                 uint8* row = (uint8*)dst.bits + (int64)y * dst.stride;
@@ -614,16 +903,14 @@ private:
     uint32 m_kind;
     uint32 m_solid;
     cBuffer m_buffer;
-    cBuffer m_rendered;
 
 public:
-    // Make a random source of the given kind. For a gradient the pre-rendered copy covers
-    // the w x h rectangle at (gx, gy) of the source space.
-    void make(cRnd& rnd, uint32 kind, uint32 w, uint32 h, int32 gx, int32 gy, bool asMask,
-              bool& componentAlpha)
+    // Make a random source of the given kind (a gradient is sampled by the oracle, see oGradientAt).
+    void make(cRnd& rnd, uint32 kind, uint32 w, uint32 h, bool asMask, bool& componentAlpha)
     {
         m_kind = kind;
         componentAlpha = false;
+        oracleView.grad = NULL;
         if (kind == SRC_SOLID)
         {
             m_solid = randomArgb(rnd);
@@ -655,7 +942,7 @@ public:
             oracleView.repeat = repeat;
             return;
         }
-        // A gradient: the production image, and the pre-rendered oracle copy.
+        // A gradient: the production image, sampled by the oracle through oracleView.grad.
         RasterGradientStop stops[4];
         for (uint32 i = 0; i < 4; i++)
         {
@@ -699,20 +986,14 @@ public:
         }
         componentAlpha = asMask && (rnd.next() & 1);
         image.setComponentAlpha(componentAlpha);
-        // Render the pixels of the rectangle: rendered(i, j) = sampleAt(image, i + gx, j + gy).
-        m_rendered.make(RASTER_COMP_A8R8G8B8, w, h, rnd);
-        cRasterCompImage target = cRasterCompImage::makeImage(m_rendered.bits(), w, h,
-                                                              m_rendered.stride(),
-                                                              RASTER_COMP_A8R8G8B8,
-                                                              RASTER_COMP_REPEAT_NONE);
-        rasterComposite(RASTER_PICT_SRC, image, gx, gy, NULL, 0, 0, target, 0, 0, w, h);
         oracleView.solid = false;
-        oracleView.bits = m_rendered.bits();
-        oracleView.width = w;
-        oracleView.height = h;
-        oracleView.stride = m_rendered.stride();
+        oracleView.bits = NULL;
+        oracleView.width = 0;
+        oracleView.height = 0;
+        oracleView.stride = 0;
         oracleView.format = RASTER_COMP_A8R8G8B8;
         oracleView.repeat = RASTER_COMP_REPEAT_NONE;
+        oracleView.grad = &image;
     }
 
 private:
@@ -796,6 +1077,7 @@ bool runCase(RasterPictOp op, cBuffer& dst, cRnd& rnd, bool hasClip, uint32 srcK
         // The production source is the destination buffer; the oracle reads the working copy.
         srcImage = dst.image(RASTER_COMP_REPEAT_NONE);
         srcView.solid = false;
+        srcView.grad = NULL;
         srcView.bits = NULL; // set below from the working copy
         srcView.width = dst.width();
         srcView.height = dst.height();
@@ -805,7 +1087,7 @@ bool runCase(RasterPictOp op, cBuffer& dst, cRnd& rnd, bool hasClip, uint32 srcK
     }
     else
     {
-        srcCase.make(rnd, srcKind, w + 8, h + 4, srcX, srcY, false, srcComp);
+        srcCase.make(rnd, srcKind, w + 8, h + 4, false, srcComp);
         srcImage = srcCase.image;
         srcView = srcCase.oracleView;
     }
@@ -814,13 +1096,12 @@ bool runCase(RasterPictOp op, cBuffer& dst, cRnd& rnd, bool hasClip, uint32 srcK
     bool maskComp = false;
     bool hasMask = (maskKind != 0);
     if (hasMask)
-        maskCase.make(rnd, (maskKind == 1) ? SRC_BUFFER : SRC_GRADIENT, w + 8, h + 4, maskX, maskY,
-                      true, maskComp);
+        maskCase.make(rnd, (maskKind == 1) ? SRC_BUFFER : SRC_GRADIENT, w + 8, h + 4, true, maskComp);
     // A gradient is pre-rendered at its own offset, so its oracle view has none.
-    const int32 oSrcX = (srcCase.kind() == SRC_GRADIENT) ? 0 : srcX;
-    const int32 oSrcY = (srcCase.kind() == SRC_GRADIENT) ? 0 : srcY;
-    const int32 oMaskX = (maskCase.kind() == SRC_GRADIENT) ? 0 : maskX;
-    const int32 oMaskY = (maskCase.kind() == SRC_GRADIENT) ? 0 : maskY;
+    const int32 oSrcX = srcX;
+    const int32 oSrcY = srcY;
+    const int32 oMaskX = maskX;
+    const int32 oMaskY = maskY;
 
     // The reference: a copy of the destination, updated in place.
     cBuffer ref;

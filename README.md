@@ -141,3 +141,8 @@ unsupported format or decoding error throws from the stream constructor.
   and [VP8 bitstream specification](https://www.rfc-editor.org/rfc/rfc6386).
 * `cGIFImage::decode` reads the first frame, including interlacing, local
   palettes and transparency. The indexed GIF stream API remains available.
+
+### Third-party code
+
+Parts of the compositing code follow pixman 0.40 (MIT licence). See the notices in
+`Source/Vision/raster/rasterComposite.cpp`.

@@ -39,7 +39,7 @@
  * Porter-Duff compositing of the Vision raster engine, the
  * arithmetic of X RENDER (PictOp 0..13, the numbering of renderproto.h) and of
  * the reference's integer combiners. It implements the operators of the X Rendering Extension and is
- * written from the formulas below, not from the reference's source.
+ * written from the formulas below.
  *
  * Formats (all pixels are premultiplied ARGB, as in the reference):
  *   RASTER_COMP_A8R8G8B8  little endian dword 0xAARRGGBB (bytes B,G,R,A).
@@ -107,7 +107,7 @@
  * projective transform (setTransform), a filter (setFilter) and be a gradient
  * (makeLinearGradient, makeRadialGradient, makeConicalGradient). A source without
  * them is sampled exactly as above. The rules of the sampling (all implemented here,
- * written from the formulas, not from the reference's source):
+ * written from the formulas):
  *   Point:       the destination pixel (x, y) gives the source point
  *                (x - dstX + srcX + 0.5, y - dstY + srcY + 0.5), as the reference samples
  *                pixel centres. In 16.16 fixed point this is p = (ix << 16) + 0x8000.
@@ -135,9 +135,11 @@
  *                and BILINEAR (the X server's choice); a gradient ignores the filter.
  *   Gradients:   the point is the transformed (and centre-sampled) point in gradient
  *                space. The gradient parameter t is a 16.16 value (ONE = 65536):
- *                LINEAR  t = ((p - p1) . (p2 - p1)) / |p2 - p1|^2, computed in 64 bit as
- *                        a / (b >> 16) with a = (p - p1).(p2 - p1), b = |p2 - p1|^2
- *                        in 32.32 (a zero-length gradient, b == 0, uses t = 0).
+ *                LINEAR  t = ((p - p1) . (p2 - p1)) / |p2 - p1|^2, computed as the
+ *                        reference does: the 64 bit dot product a = (p - p1).(p2 - p1),
+ *                        multiplied in double by 65536 / b with b = |p2 - p1|^2 in 32.32,
+ *                        and truncated towards zero (a zero-length gradient, b == 0, uses
+ *                        t = 0).
  *                RADIAL  the roots s of |p - c(s)| = r(s), where c(s) = c1 + s (c2 - c1)
  *                        and r(s) = r1 + s (r2 - r1): the roots of A s^2 - 2 B s + C = 0
  *                        (A = |c2-c1|^2 - dr^2, B = (p-c1).(c2-c1) + r1 dr,
@@ -158,16 +160,17 @@
  *                outside [0, 1], PAD clamps, NORMAL takes t modulo 1, REFLECT mirrors
  *                with period 2.
  *                Colour at t: the stops are sorted by position (16.16, 0..65536). Each
- *                colour is 16 bits per channel, non-premultiplied; it becomes 8 bits by
- *                c >> 8 and is premultiplied with MUL_UN8 by its alpha. Before the first
- *                stop the first colour applies, after the last stop the last colour. A
- *                t between stops k and k+1 (the last k with position <= t) interpolates
- *                the straight (non-premultiplied) 8 bit channels, alpha included, with
- *                w = round(255 * (t - pos_k) / (pos_k+1 - pos_k)), halves going down, and
- *                v = (vk * (255 - w) + vk1 * w + 127) / 255. The blended colour is then
- *                premultiplied per pixel (MUL_UN8 of each colour channel by alpha), so a
- *                stop pair with different alphas never blends premultiplied values. A
- *                hard stop (equal positions) takes the later colour. Zero stops: transparent.
+ *                colour is 16 bits per channel, non-premultiplied, read as c / 257 (0..255).
+ *                A t in the segment of stops k and k+1 (the first stop above t ends the
+ *                segment) is blended in straight alpha in single-precision floats, as the
+ *                reference's gradient walker does: slope and offset per channel from the
+ *                two ends, alpha = 255 * (a_s * y + a_b), each colour channel =
+ *                alpha * (c_s * y + c_b) with y = t / 65536, every result rounded half up
+ *                to 8 bits. The result is premultiplied. Beyond the first and the last
+ *                stop the end colours apply (PAD, REFLECT), the list wraps with the last
+ *                stop one turn earlier and the first one turn later (NORMAL), or the colour
+ *                is transparent (NONE). A hard stop (equal positions) takes the later
+ *                colour. Zero stops: transparent.
  *                Positions and coordinates are 16.16; the arithmetic is exact for
  *                coordinates below 2^15 pixels.
  *
@@ -367,7 +370,7 @@ public:
      * Gradients (infinite images, like a solid). Coordinates and radii are 16.16 in
      * gradient space. stops are sorted by position; count 0 is transparent and count 1
      * is a solid colour. The repeat mode acts on the gradient parameter (LINEAR and
-     * RADIAL; CONICAL ignores it).
+     * RADIAL; CONICAL acts on the colours beyond its first and last stop).
      *   makeLinearGradient:   the parameter is 0 at (x1, y1) and 1 at (x2, y2).
      *   makeRadialGradient:   inner circle (innerX, innerY, innerRadius) at parameter 0,
      *                         outer circle at parameter 1. Radii must be >= 0.

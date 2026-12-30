@@ -161,8 +161,8 @@ const cPinned gBlend[] = {
     { RASTER_PICT_HSL_LUMINOSITY, 0xe9c037f4u },
 };
 
-const uint32 RADIAL_CHECKSUM = 0x5d64dc7cu;
-const uint32 CONICAL_CHECKSUM = 0x2061f1e5u;
+const uint32 RADIAL_CHECKSUM = 0x0321631fu;
+const uint32 CONICAL_CHECKSUM = 0x2f004305u;
 
 void testBlend()
 {

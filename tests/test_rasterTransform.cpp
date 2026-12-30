@@ -258,50 +258,28 @@ uint32 refBilinear(const cTestBuf& b, int64 fx, int64 fy, RasterCompRepeat repea
     return out;
 }
 
-// The straight 8 bit colour of a stop (alpha, red, green, blue).
-uint32 refStraight(const RasterGradientStop& s)
-{
-    return ((uint32)(s.alpha >> 8) << 24) | ((uint32)(s.red >> 8) << 16) |
-           ((uint32)(s.green >> 8) << 8) | (uint32)(s.blue >> 8);
-}
-
-// The premultiplied 8 bit colour of a straight one.
-uint32 refPremultiply(uint32 c)
-{
-    uint32 a = c >> 24;
-    uint32 r = refMul((c >> 16) & 0xFF, a);
-    uint32 g = refMul((c >> 8) & 0xFF, a);
-    uint32 b = refMul(c & 0xFF, a);
-    return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
-// The gradient colour at t (16.16, 0..65536): the last stop with position <= t, then
-// the per channel blend of the straight colours with w = round(255 * (t - p) / span), then
-// the premultiplication of the blend.
+// The gradient colour at t (16.16, 0..65536) of stops that start at 0 and end at 65536: the segment that holds t, the
+// straight channels (16 bit / 257, 0..255) blended linearly in double, the colour scaled by the blended alpha, every
+// 8 bit result rounded half up.
 uint32 refGradient(const RasterGradientStop* st, uint32 n, int64 t)
 {
-    int64 k = -1;
-    for (uint32 i = 0; i < n; i++)
-    {
-        if (st[i].position <= t)
-            k = i;
-    }
-    if (k < 0)
-        return refPremultiply(refStraight(st[0]));
-    if (k == (int64)n - 1)
-        return refPremultiply(refStraight(st[n - 1]));
-    uint32 a = refStraight(st[k]);
-    uint32 b = refStraight(st[k + 1]);
-    int64 span = st[k + 1].position - st[k].position;
-    uint32 w = (uint32)((((t - st[k].position) * 255) * 2 + span - 1) / (2 * span));
-    uint32 out = 0;
+    uint32 k = 0;
+    while (k + 2 < n && t >= st[k + 1].position)
+        k++;
+    double span = (double)(st[k + 1].position - st[k].position);
+    double u = (span == 0.0) ? 0.0 : (double)(t - st[k].position) / span;
+    double ch[4];
     for (uint32 c = 0; c < 4; c++)
     {
-        uint32 va = (a >> (8 * c)) & 0xFF;
-        uint32 vb = (b >> (8 * c)) & 0xFF;
-        out |= ((va * (255 - w) + vb * w + 127) / 255) << (8 * c);
+        uint32 lo = (c == 0) ? st[k].alpha : (c == 1) ? st[k].red : (c == 2) ? st[k].green : st[k].blue;
+        uint32 hi = (c == 0) ? st[k + 1].alpha : (c == 1) ? st[k + 1].red : (c == 2) ? st[k + 1].green : st[k + 1].blue;
+        ch[c] = ((double)lo + ((double)hi - (double)lo) * u) / 257.0;
     }
-    return refPremultiply(out);
+    double alpha = ch[0];
+    uint32 out = (uint32)(alpha + 0.5) << 24;
+    for (uint32 c = 1; c < 4; c++)
+        out |= (uint32)(ch[c] * alpha / 255.0 + 0.5) << (8 * (3 - c));
+    return out;
 }
 
 // The gradient repeat of t: false is transparent.
@@ -708,7 +686,8 @@ void test_radial(cCounts& counts)
                 int64 dy = (int64)y - 8;
                 int64 t = (int64)refIsqrt((uint64)(dx * dx + dy * dy) << 26);
                 uint32 want = 0;
-                if (refRepeat(REPEATS[r], t))
+                // With NONE the parameter 1.0 itself is past the last stop: transparent.
+                if (refRepeat(REPEATS[r], t) && !(REPEATS[r] == RASTER_COMP_REPEAT_NONE && t == 65536))
                     want = refGradient(two, 2, t);
                 check(dst, x, y, want, counts);
             }
@@ -750,7 +729,7 @@ void test_conical(cCounts& counts)
     compositeSrc(con, 0, 0, dst);
     check(dst, 12, 8, 0xFF000000u, counts);   // east
     check(dst, 8, 4, 0xFF404040u, counts);    // north, 16384 -> 63.75 -> 64
-    check(dst, 4, 8, 0xFF7F7F7Fu, counts);    // west, 32768 -> 127
+    check(dst, 4, 8, 0xFF808080u, counts);    // west, 32768 -> 127.5 -> 128
     check(dst, 8, 12, 0xFFBFBFBFu, counts);   // south, 49152 -> 191
     // The diagonal north-east (d = (4, -4)) is at t = 1/8: 8192 -> 31.9 -> 32. The south-east
     // diagonal (d = (4, 4)) is at t = 7/8: 57344 -> 223.
