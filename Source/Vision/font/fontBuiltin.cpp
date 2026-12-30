@@ -37,7 +37,8 @@
  * available, so createFont never fails on a machine without X fonts. Each row
  * byte holds the five pixels in bits 7..3, the leftmost pixel in bit 7.
  * Every glyph is 5x7 with its bottom row on the baseline (BBX 5 7 0 0, advance
- * 6); the descenders are drawn inside the seven rows.
+ * 6), except g, j, p, q and y, which are 5x9 and reach the two rows of the
+ * descent below the baseline (BBX 5 9 0 -2).
  *
  * Author: Elad Raz <e@eladraz.com>
  */
@@ -146,6 +147,17 @@ static const uint8 kBuiltin[95][7] =
     { 0x00, 0x00, 0x48, 0xA8, 0x90, 0x00, 0x00 }, // 126
 };
 
+// The glyphs with a descender: nine rows each, the last two below the baseline.
+static const char kDescenders[] = "gjpqy";
+static const uint8 kDescenderRows[5][9] =
+{
+    { 0x00, 0x00, 0x78, 0x88, 0x88, 0x88, 0x78, 0x08, 0x70 }, // g
+    { 0x10, 0x00, 0x30, 0x10, 0x10, 0x10, 0x10, 0x90, 0x60 }, // j
+    { 0x00, 0x00, 0xF0, 0x88, 0x88, 0x88, 0xF0, 0x80, 0x80 }, // p
+    { 0x00, 0x00, 0x78, 0x88, 0x88, 0x88, 0x78, 0x08, 0x08 }, // q
+    { 0x00, 0x00, 0x88, 0x88, 0x88, 0x88, 0x78, 0x08, 0x70 }, // y
+};
+
 static void setProperty(cBitmapFont& out, const char* name, int32 value)
 {
     out.setIntProperty(cString(name), value);
@@ -172,7 +184,13 @@ void visionBuiltinFont(cBitmapFont& out)
     for (uint32 code = 32; code <= 126; code++)
     {
         const uint8* rows = kBuiltin[code - 32];
-        out.addGlyph(code, 6, 5, 7, 0, 0, rows);
+        uint32 d = 0;
+        while (d < 5 && (uint32)kDescenders[d] != code)
+            d++;
+        if (d < 5)
+            out.addGlyph(code, 6, 5, 9, 0, -2, kDescenderRows[d]);
+        else
+            out.addGlyph(code, 6, 5, 7, 0, 0, rows);
     }
     out.finish();
 }

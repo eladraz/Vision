@@ -162,11 +162,17 @@ static void test_builtinFont()
     for (uint32 code = 33; code <= 126; code++)
     {
         const cBitmapGlyph* g = font->mapChar(code);
-        TESTS_ASSERT(g != NULL && g->code == code && g->width == 5 && g->height == 7);
+        TESTS_ASSERT(g != NULL && g->code == code && g->width == 5);
+        const bool descender = code == 'g' || code == 'j' || code == 'p' || code == 'q' || code == 'y';
+        TESTS_ASSERT(g->height == (descender ? 9 : 7) && g->yoff == (descender ? -2 : 0));
+        const uint8* bits = font->getStrike()->getBits(*g);
         uint32 ink = 0;
-        for (uint32 r = 0; r < 7; r++)
-            ink |= font->getStrike()->getBits(*g)[r];
+        for (int32 r = 0; r < g->height; r++)
+            ink |= bits[r];
         TESTS_ASSERT(ink != 0);
+        // A descender has ink in both rows below the baseline, and starts where the other small letters do
+        if (descender)
+            TESTS_ASSERT(bits[7] != 0 && bits[8] != 0 && (code == 'j' || (bits[1] == 0 && bits[2] != 0)));
     }
     TESTS_ASSERT(font->mapChar(' ')->width == 5);
     const cBitmapGlyph* l = font->mapChar('l');
