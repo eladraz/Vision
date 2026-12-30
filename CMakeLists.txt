@@ -45,6 +45,18 @@ else()
 	endif()
 endif()
 
+# Rendering must give the same bits on every platform, so floating point results
+# may not depend on the compiler fusing a*b+c (arm64) or keeping x87 precision
+# (32 bit x86).
+if(MSVC)
+	add_compile_options(/fp:precise)
+else()
+	add_compile_options(-ffp-contract=off)
+	if(CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
+		add_compile_options(-msse2 -mfpmath=sse)
+	endif()
+endif()
+
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${VISION_WARN_FLAGS} ${VISION_DEBUG_FLAGS}")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${VISION_WARN_FLAGS} ${VISION_DEBUG_FLAGS}")
 

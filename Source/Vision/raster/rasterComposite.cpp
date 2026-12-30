@@ -56,6 +56,12 @@
 #include "Vision/visionPrecompiled.h"
 #include "Vision/raster/rasterComposite.h"
 
+// The blend modes and gradients must round the same way everywhere (CMakeLists.txt
+// sets the matching option for the other compilers).
+#if defined(_MSC_VER)
+#pragma fp_contract(off)
+#endif
+
 namespace {
 
 // Channel c of a 0xAARRGGBB value: 0 = blue, 1 = green, 2 = red, 3 = alpha.
