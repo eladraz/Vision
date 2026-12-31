@@ -157,7 +157,8 @@
  *                        Computed in double. The repeat mode has no effect (t is always
  *                        one turn).
  *                The repeat mode acts on t for LINEAR and RADIAL: NONE is transparent
- *                outside [0, 1], PAD clamps, NORMAL takes t modulo 1, REFLECT mirrors
+ *                outside [0, 1], PAD clamps (an end switched off by setGradientExtend()
+ *                is transparent beyond it, as with NONE), NORMAL takes t modulo 1, REFLECT mirrors
  *                with period 2.
  *                Colour at t: the stops are sorted by position (16.16, 0..65536). Each
  *                colour is 16 bits per channel, non-premultiplied, read as c / 257 (0..255).
@@ -391,6 +392,19 @@ public:
     // A singular transform samples transparent everywhere.
     void setTransform(const RasterTransform& transform);
 
+    // For a LINEAR or RADIAL gradient with repeat PAD: whether the end colours are drawn
+    // before parameter 0 and after parameter 1 (both true by default). Where an end is not
+    // drawn, the pixels beyond it are transparent, and a radial pixel takes its other root.
+    // Unlike repeat NONE, the colours inside [0, 1] are those of PAD, so stops that do not
+    // reach 0 or 1 extend their colour to the ends.
+    void setGradientExtend(bool before, bool after)
+    {
+        m_extendBefore = before;
+        m_extendAfter = after;
+    }
+    bool isGradientExtendedBefore() const { return m_extendBefore; }
+    bool isGradientExtendedAfter() const { return m_extendAfter; }
+
     // Sets the sampling filter (used when the image is transformed or is a bitmap).
     void setFilter(RasterCompFilter filter) { m_filter = filter; }
 
@@ -449,6 +463,8 @@ private:
     RasterCompRepeat m_repeat;
     RasterCompFilter m_filter;
     RasterCompGradient m_gradient;
+    bool m_extendBefore;
+    bool m_extendAfter;
     int32 m_geom[6];
     RasterTransform m_transform;
     cArray<RasterGradientStop> m_stops;

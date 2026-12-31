@@ -1551,11 +1551,50 @@ uint32 conicalRepeatMismatches(RasterCompRepeat repeat, uint32& checked)
 
 } // namespace
 
+// Gradient ends switched off by setGradientExtend(): transparent beyond them, the PAD
+// colours elsewhere. The image is w pixels wide and one row high, so that a small call and
+// a call that builds the colour table (w * h large) both run.
+void gradientExtent(uint32 width, uint32 height)
+{
+    // Red to blue between x = 64 and x = 192, with stops that do not reach 0 or 1.
+    RasterGradientStop stops[2];
+    stops[0].position = 16384;
+    stops[0].red = 65535; stops[0].green = 0; stops[0].blue = 0; stops[0].alpha = 65535;
+    stops[1].position = 49152;
+    stops[1].red = 0; stops[1].green = 0; stops[1].blue = 65535; stops[1].alpha = 65535;
+
+    cArray<uint32> pixels(width * height);
+    cRasterCompImage dst = cRasterCompImage::makeImage((uint8*)pixels.getBuffer(), width, height,
+                                                       (int32)width * 4, RASTER_COMP_A8R8G8B8);
+    for (uint32 kind = 0; kind < 2; kind++)
+        for (uint32 flags = 0; flags < 4; flags++)
+        {
+            const bool before = (flags & 1) != 0;
+            const bool after = (flags & 2) != 0;
+            // Linear: from x = 64 to x = 192. Radial: circles about (0.5, 0.5) of radius 64
+            // and 192, so that the parameter at pixel x of row 0 is (x - 64) / 128 too.
+            cRasterCompImage source = (kind == 0) ?
+                cRasterCompImage::makeLinearGradient(64 << 16, 0, 192 << 16, 0, stops, 2,
+                                                     RASTER_COMP_REPEAT_PAD) :
+                cRasterCompImage::makeRadialGradient(32768, 32768, 64 << 16, 32768, 32768, 192 << 16,
+                                                     stops, 2, RASTER_COMP_REPEAT_PAD);
+            source.setGradientExtend(before, after);
+            rasterComposite(RASTER_PICT_SRC, source, 0, 0, NULL, 0, 0, dst, 0, 0, width, height);
+            TESTS_ASSERT(pixels[10] == (before ? 0xFFFF0000u : 0u));
+            TESTS_ASSERT(pixels[80] == 0xFFFF0000u);
+            TESTS_ASSERT(pixels[180] == 0xFF0000FFu);
+            TESTS_ASSERT(pixels[240] == (after ? 0xFF0000FFu : 0u));
+        }
+}
+
 class cTestRasterGradient : public cTestObject
 {
 public:
     virtual void test()
     {
+        gradientExtent(256, 1);
+        gradientExtent(256, 200);
+
         cCounts counts;
         gradientSweep(counts);
         cout << "rasterGradient: " << counts.calls << " composites compared, " << counts.bytes

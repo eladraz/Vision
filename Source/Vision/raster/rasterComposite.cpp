@@ -639,17 +639,23 @@ double gradientAtan2(double y, double x)
 }
 
 // Maps a gradient parameter t (16.16) through the repeat mode. False: transparent.
-bool gradientRepeat(RasterCompRepeat repeat, int64& t)
+bool gradientRepeat(const cRasterCompImage& img, int64& t)
 {
-    switch (repeat)
+    switch (img.getRepeat())
     {
     case RASTER_COMP_REPEAT_NONE:
         return (t >= 0) && (t <= FIX_ONE);
     case RASTER_COMP_REPEAT_PAD:
         if (t < 0)
+        {
             t = 0;
+            return img.isGradientExtendedBefore();
+        }
         if (t > FIX_ONE)
+        {
             t = FIX_ONE;
+            return img.isGradientExtendedAfter();
+        }
         return true;
     case RASTER_COMP_REPEAT_NORMAL:
         t &= 0xFFFF;
@@ -821,7 +827,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy, int64 uni
         // The reference walks a scanline from its first pixel: t0 at that pixel and t0 + trunc(inc * i) at the i-th one.
         const cLinearWalk w = linearWalk(g, fx, fy, unitX, unitY);
         int64 t = w.t0 + (int64)(w.inc * (double)step);
-        if (!gradientRepeat(repeat, t))
+        if (!gradientRepeat(img, t))
             return 0;
         return gradientColor(stops, t, repeat);
     }
@@ -871,7 +877,7 @@ uint32 gradientSample(const cRasterCompImage& img, int64 fx, int64 fy, int64 uni
             int64 t = (int64)(s[i] * FIX_ONE);
             if ((double)t > s[i] * FIX_ONE)
                 t--;
-            if (!gradientRepeat(repeat, t))
+            if (!gradientRepeat(img, t))
                 continue;
             return gradientColor(stops, t, repeat);
         }
@@ -1069,7 +1075,6 @@ inline void radialQuadratic(const cRadialConst& k, double px, double py, cRadial
 uint32 radialColour(const cRasterCompImage& img, const cRadialConst& k, const cRadialPixel& p, double sq,
                     const uint32* table)
 {
-    RasterCompRepeat repeat = img.getRepeat();
     double s[2];
     int roots = 0;
     if (p.kind == RADIAL_LINEAR)
@@ -1095,7 +1100,7 @@ uint32 radialColour(const cRasterCompImage& img, const cRadialConst& k, const cR
         int64 t = (int64)(s[i] * FIX_ONE);
         if ((double)t > s[i] * FIX_ONE)
             t--;
-        if (!gradientRepeat(repeat, t))
+        if (!gradientRepeat(img, t))
             continue;
         return gradientColourAt(img, t, table);
     }
@@ -1161,11 +1166,10 @@ void gradientRow(const cRasterCompImage& img, int64 sx, int64 sy, uint32 n, cons
             unitY = T.m[1][0];
         }
         const cLinearWalk w = linearWalk(g, fx, fy, unitX, unitY);
-        const RasterCompRepeat repeat = img.getRepeat();
         for (uint32 i = 0; i < n; i++)
         {
             int64 t = w.t0 + (int64)(w.inc * (double)i);
-            out[i] = gradientRepeat(repeat, t) ? gradientColourAt(img, t, table) : 0;
+            out[i] = gradientRepeat(img, t) ? gradientColourAt(img, t, table) : 0;
         }
         return;
     }
@@ -1249,7 +1253,9 @@ cRasterCompImage::cRasterCompImage() :
     m_format(RASTER_COMP_A8R8G8B8),
     m_repeat(RASTER_COMP_REPEAT_NONE),
     m_filter(RASTER_COMP_FILTER_NEAREST),
-    m_gradient(RASTER_COMP_GRADIENT_NONE)
+    m_gradient(RASTER_COMP_GRADIENT_NONE),
+    m_extendBefore(true),
+    m_extendAfter(true)
 {
     for (uint32 i = 0; i < 6; i++)
         m_geom[i] = 0;
