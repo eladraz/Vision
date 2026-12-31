@@ -279,6 +279,12 @@ void cRasterPolygonCoverage::close()
 
 void cRasterPolygonCoverage::render(RasterPolyFillMode rule, cRasterCompImage& out)
 {
+    render(rule, out, 0, 0);
+}
+
+void cRasterPolygonCoverage::render(RasterPolyFillMode rule, cRasterCompImage& out,
+                                    int32 originX, int32 originY)
+{
     if (rule != RASTER_ALTERNATE && rule != RASTER_WINDING)
         XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
     if (out.isSolid() || out.getFormat() != RASTER_COMP_A8)
@@ -287,16 +293,17 @@ void cRasterPolygonCoverage::render(RasterPolyFillMode rule, cRasterCompImage& o
 
     // The part of the clip that the mask holds: it is the only part written.
     cRasterRect area = m_clip;
-    if (!area.intersect(cRasterRect(0, 0, (int32)out.getWidth(), (int32)out.getHeight())))
+    if (!area.intersect(cRasterRect(originX, originY, originX + (int32)out.getWidth(),
+                                    originY + (int32)out.getHeight())))
         return;
 
     uint8* bits = out.getBits();
     const int64 stride = out.getStride();
     for (int32 y = area.top; y < area.bottom; y++)
     {
-        uint8* line = bits + (int64)y * stride;
+        uint8* line = bits + (int64)(y - originY) * stride;
         for (int32 x = area.left; x < area.right; x++)
-            line[x] = 0;
+            line[x - originX] = 0;
     }
 
     if (m_bounds.isEmpty())
@@ -325,7 +332,7 @@ void cRasterPolygonCoverage::render(RasterPolyFillMode rule, cRasterCompImage& o
         const int32 y = m_bounds.top + (int32)r;
         if (y < area.top || y >= area.bottom)
             continue;
-        uint8* line = bits + (int64)y * stride;
+        uint8* line = bits + (int64)(y - originY) * stride;
         const float* a = acc + r * accStride;
         double sum = 0.0;
         for (int64 c = 0; c < width; c++)
@@ -334,7 +341,7 @@ void cRasterPolygonCoverage::render(RasterPolyFillMode rule, cRasterCompImage& o
             const int32 x = m_bounds.left + (int32)c;
             if (x < area.left || x >= area.right)
                 continue;
-            line[x] = coverageByte(sum, rule);
+            line[x - originX] = coverageByte(sum, rule);
         }
     }
 }

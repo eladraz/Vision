@@ -109,6 +109,11 @@ public:
     // RASTER_ALTERNATE and RASTER_WINDING. Calls close() when it has not been called.
     void render(RasterPolyFillMode rule, cRasterCompImage& out);
 
+    // As render(), with the mask placed at (originX, originY) of device space: pixel (x, y)
+    // of the polygon lands on mask pixel (x - originX, y - originY). A mask that covers only
+    // a part of the device is rendered this way.
+    void render(RasterPolyFillMode rule, cRasterCompImage& out, int32 originX, int32 originY);
+
     // The visible bounds of the edges (inside the clip), after close().
     const cRasterRect& getBounds() const { return m_bounds; }
 
