@@ -146,6 +146,24 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterCoverage.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterMath.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPath.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPathStroke.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterRoundRect.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterBlur.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterRamp.cpp">
+      <Filter>Source Files\Vision\raster</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\raster\rasterPalette.cpp">
       <Filter>Source Files\Vision\raster</Filter>
     </ClCompile>
@@ -277,6 +295,24 @@
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterCoverage.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\internal\rasterMath.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterPath.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterPathStroke.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRoundRect.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterBlur.h">
+      <Filter>Header Files\Vision\raster</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterRamp.h">
       <Filter>Header Files\Vision\raster</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\raster\rasterPalette.h">

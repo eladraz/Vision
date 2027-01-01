@@ -199,6 +199,12 @@
     <ClCompile Include="test_rasterTrapezoidDiff.cpp" />
     <ClCompile Include="test_rasterPolygon.cpp" />
     <ClCompile Include="test_rasterCoverage.cpp" />
+    <ClCompile Include="test_rasterMath.cpp" />
+    <ClCompile Include="test_rasterPath.cpp" />
+    <ClCompile Include="test_rasterPathStroke.cpp" />
+    <ClCompile Include="test_rasterRoundRect.cpp" />
+    <ClCompile Include="test_rasterBlur.cpp" />
+    <ClCompile Include="test_rasterRamp.cpp" />
     <ClCompile Include="test_rasterPalette.cpp" />
     <ClCompile Include="test_rasterLine.cpp" />
     <ClCompile Include="test_rasterCodec.cpp" />

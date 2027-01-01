@@ -71,6 +71,18 @@ elseif(VISION_FAST_MATH)
 else()
 	add_compile_options(-ffp-contract=off)
 endif()
+# Paths and shapes are the same in both builds: where an edge lies does not depend on a fused
+# product. Only what colours pixels is approximated there. (For MSVC see rasterMath.h.)
+if(NOT MSVC)
+	set_source_files_properties(
+		Source/Vision/raster/rasterMath.cpp
+		Source/Vision/raster/rasterPath.cpp
+		Source/Vision/raster/rasterPathStroke.cpp
+		Source/Vision/raster/rasterRoundRect.cpp
+		Source/Vision/raster/rasterBlur.cpp
+		Source/Vision/raster/rasterRamp.cpp
+		PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
+endif()
 if(NOT MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4 AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(i.86|x86|x86_64|AMD64)$")
 	add_compile_options(-msse2 -mfpmath=sse)
 endif()
@@ -124,6 +136,12 @@ list(APPEND VISION_LIB_FILES
 	Source/Vision/raster/rasterTrapezoid.cpp
 	Source/Vision/raster/rasterPolygon.cpp
 	Source/Vision/raster/rasterCoverage.cpp
+	Source/Vision/raster/rasterMath.cpp
+	Source/Vision/raster/rasterPath.cpp
+	Source/Vision/raster/rasterPathStroke.cpp
+	Source/Vision/raster/rasterRoundRect.cpp
+	Source/Vision/raster/rasterBlur.cpp
+	Source/Vision/raster/rasterRamp.cpp
 	Source/Vision/raster/rasterPalette.cpp
 	Source/Vision/font/fontBitmap.cpp
 	Source/Vision/font/fontLoader.cpp
