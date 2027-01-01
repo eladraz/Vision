@@ -50,19 +50,15 @@
 class cImageStreamReader
 {
 public:
-    /** @brief Read through EOF and decode, throwing on malformed or stalled input.
-     * @tparam T Image type providing a static decode method.
+    /** @brief Read through EOF, throwing if the input is too large or stalls.
      * @param stream Source positioned at the image.
-     * @param output Image to receive the decoded pixels.
-     * @param maxPixels Maximum permitted number of pixels.
+     * @param encoded Empty buffer which receives the bytes.
      * @param limit Maximum encoded byte count for the codec.
-     * @throws cException If input is invalid, too large, or stalls.
+     * @throws cException If input is too large, or stalls.
      */
-    template<class T>
-    static void load(basicInput& stream, T& output, uint32 maxPixels, uint32 limit = 16 * 1024 * 1024)
+    static void read(basicInput& stream, cBuffer& encoded, uint32 limit = 16 * 1024 * 1024)
     {
         if (limit > 16 * 1024 * 1024) limit = 16 * 1024 * 1024;
-        cBuffer encoded;
         encoded.setPageSize(65536);
         while (!stream.isEOS())
         {
@@ -75,6 +71,21 @@ public:
                 XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
             encoded.changeSize(start + read);
         }
+    }
+
+    /** @brief Read through EOF and decode, throwing on malformed or stalled input.
+     * @tparam T Image type providing a static decode method.
+     * @param stream Source positioned at the image.
+     * @param output Image to receive the decoded pixels.
+     * @param maxPixels Maximum permitted number of pixels.
+     * @param limit Maximum encoded byte count for the codec.
+     * @throws cException If input is invalid, too large, or stalls.
+     */
+    template<class T>
+    static void load(basicInput& stream, T& output, uint32 maxPixels, uint32 limit = 16 * 1024 * 1024)
+    {
+        cBuffer encoded;
+        read(stream, encoded, limit);
         if (!T::decode(encoded, output, maxPixels))
             XSTL_THROW(cException, EXCEPTION_FORMAT_ERROR);
     }

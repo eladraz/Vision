@@ -248,6 +248,7 @@ if(VISION_WEB_IMAGES)
                 Source/Vision/image/imagePng.cpp
                 Source/Vision/image/imageJpeg.cpp
                 Source/Vision/image/imageWebP.cpp
+                Source/Vision/image/imageIco.cpp
                 Source/Vision/image/imageSvg.cpp
                 Source/Vision/image/imageVP8.cpp)
         endif()

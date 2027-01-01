@@ -41,6 +41,7 @@
 #include "Vision/image/imageJpeg.h"
 #include "Vision/image/imageWebP.h"
 #include "Vision/image/imageGif.h"
+#include "Vision/image/imageIco.h"
 #include "Vision/image/imageSvg.h"
 #include "xStl/utils/move.h"
 
@@ -76,6 +77,8 @@ bool cWebImage::decode(const cBuffer& encoded, cImage& output, uint32 maxPixels)
         else if (p[0] == 'G' && p[1] == 'I' && p[2] == 'F' && p[3] == '8' &&
                  (p[4] == '7' || p[4] == '9') && p[5] == 'a')
             success = cGIFImage::decode(encoded, decoded, maxPixels);
+        else if (cICOImage::matches(encoded))
+            success = cICOImage::decode(encoded, decoded, maxPixels);
         else if (p[0] == '<' || p[0] <= ' ')
             success = cSVGImage::decode(encoded, decoded, maxPixels);
         if (!success) return false;

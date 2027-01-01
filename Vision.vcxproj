@@ -164,6 +164,7 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\image.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageBmp.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageGif.cpp" />
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageIco.cpp" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\webImage.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imagePng.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageJpeg.cpp" Condition="'$(VISION_WEB_IMAGES)'=='1'" />
@@ -221,6 +222,7 @@
     <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontText.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\font\fontTypes.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageGif.h" />
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageIco.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\webImage.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imagePng.h" />
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageJpeg.h" />

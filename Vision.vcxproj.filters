@@ -71,6 +71,9 @@
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\webImage.cpp">
       <Filter>Source Files\Vision\image</Filter>
     </ClCompile>
+    <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imageIco.cpp">
+      <Filter>Source Files\Vision\image</Filter>
+    </ClCompile>
     <ClCompile Include="$(VISION_PATH)\Source\Vision\image\imagePng.cpp">
       <Filter>Source Files\Vision\image</Filter>
     </ClCompile>
@@ -215,6 +218,9 @@
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\webImage.h">
+      <Filter>Header Files\Vision\image</Filter>
+    </ClInclude>
+    <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imageIco.h">
       <Filter>Header Files\Vision\image</Filter>
     </ClInclude>
     <ClInclude Include="$(VISION_PATH)\Include\Vision\image\imagePng.h">

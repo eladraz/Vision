@@ -46,6 +46,7 @@
 #include "Vision/image/imageJpeg.h"
 #include "Vision/image/imageWebP.h"
 #include "Vision/image/imageSvg.h"
+#include "Vision/image/imageIco.h"
 #include "pngFixture.h"
 #include "jpegFixture.h"
 #include "webpFixture.h"
@@ -69,6 +70,129 @@ public:
         TESTS_ASSERT(!cWebImage::decode(bytes, result, 1));
         TESTS_ASSERT(!cWebImage::decode(cBuffer(bytes.getBuffer(), bytes.getSize() / 2), result, 2));
         TESTS_ASSERT(result.imageWidth == 1 && result.imageHeight == 2);
+    }
+
+    /** @brief Append a number of a little endian file. */
+    static void put(cBuffer& file, uint32 value, uint size)
+    {
+        for (uint i = 0; i < size; ++i)
+        {
+            const uint at = file.getSize();
+            file.changeSize(at + 1);
+            file.getBuffer()[at] = (uint8)(value >> (8 * i));
+        }
+    }
+
+    /** @brief A square bitmap of an icon, red, with its first column masked out. */
+    static cBuffer bitmap(uint32 side, uint32 bits)
+    {
+        cBuffer data;
+        put(data, 40, 4);
+        put(data, side, 4);
+        put(data, side * 2, 4);
+        put(data, 1, 2);
+        put(data, bits, 2);
+        for (uint i = 0; i < 6; ++i) put(data, 0, 4);
+        if (bits <= 8)
+            for (uint i = 0; i < (1u << bits); ++i) put(data, i == 1 ? 0x00ff0000 : 0, 4);
+        for (uint32 y = 0; y < side; ++y)
+        {
+            const uint32 stride = (side * bits + 31) / 32 * 4;
+            const uint32 end = data.getSize() + stride;
+            if (bits == 24)
+                for (uint32 x = 0; x < side; ++x) put(data, 0xff0000, 3);
+            else if (bits == 32)
+                for (uint32 x = 0; x < side; ++x) put(data, x ? 0xffff0000 : 0x00ff0000, 4);
+            else if (bits == 8)
+                for (uint32 x = 0; x < side; ++x) put(data, 1, 1);
+            else
+                for (uint32 x = 0; x < stride; ++x) put(data, bits == 4 ? 0x11 : 0xff, 1);
+            while (data.getSize() < end) put(data, 0, 1);
+        }
+        for (uint32 y = 0; y < side; ++y)
+        {
+            put(data, 0x80, 1);
+            for (uint32 x = 1; x < (side + 31) / 32 * 4; ++x) put(data, 0, 1);
+        }
+        return data;
+    }
+
+    /** @brief A file of the given images. */
+    static cBuffer icon(const cBuffer* images, const uint32* sides, const uint32* bits, uint count)
+    {
+        cBuffer file;
+        put(file, 0, 2);
+        put(file, 1, 2);
+        put(file, count, 2);
+        uint32 offset = 6 + count * 16;
+        for (uint i = 0; i < count; ++i)
+        {
+            put(file, sides[i], 1);
+            put(file, sides[i], 1);
+            put(file, 0, 4);
+            put(file, bits[i], 2);
+            put(file, images[i].getSize(), 4);
+            put(file, offset, 4);
+            offset += images[i].getSize();
+        }
+        for (uint i = 0; i < count; ++i)
+        {
+            const uint at = file.getSize();
+            file.changeSize(at + images[i].getSize());
+            cOS::memcpy(file.getBuffer() + at, images[i].getBuffer(), images[i].getSize());
+        }
+        return file;
+    }
+
+    void testIcons()
+    {
+        const uint32 depths[] = {1, 4, 8, 24, 32};
+        for (uint d = 0; d < 5; ++d)
+        {
+            const cBuffer data = bitmap(16, depths[d]);
+            const uint32 side = 16;
+            const cBuffer file = icon(&data, &side, &depths[d], 1);
+            cImage image;
+            TESTS_ASSERT(cICOImage::decode(file, image, 256));
+            TESTS_ASSERT(image.imageWidth == 16 && image.imageHeight == 16);
+            const uint8* row = image.getLine(0);
+            TESTS_ASSERT(!row[3] && row[7] == 255 && row[6] == 255 && !row[4] && !row[5]);
+            TESTS_ASSERT(cWebImage::decode(file, image, 256));
+            TESTS_ASSERT(image.getLine(0)[0] == 255 && image.getLine(0)[3] == 255);
+            TESTS_ASSERT(!cICOImage::decode(file, image, 255));
+            // Every cut of the file is refused or stays within it.
+            for (uint32 size = 0; size < file.getSize(); ++size)
+                cICOImage::decode(cBuffer(file.getBuffer(), size), image, 256);
+        }
+        // The smallest image which is wide enough, else the largest.
+        const cBuffer images[] = {bitmap(16, 32), bitmap(48, 32), bitmap(32, 32)};
+        const uint32 sides[] = {16, 48, 32}, bits[] = {32, 32, 32};
+        cBuffer file = icon(images, sides, bits, 3);
+        cImage image;
+        TESTS_ASSERT(cICOImage::decode(file, image, 65536) && image.imageWidth == 48);
+        TESTS_ASSERT(cICOImage::decode(file, image, 65536, 20) && image.imageWidth == 32);
+        TESTS_ASSERT(cICOImage::decode(file, image, 65536, 100) && image.imageWidth == 48);
+        // A stream is read as those of the other formats, and the object is the image.
+        cMemoryStream stream(file);
+        cICOImage direct(stream);
+        TESTS_ASSERT(direct.imageWidth == 48 && direct.imageHeight == 48 && !direct.getLine(0)[3] &&
+                     direct.getLine(0)[7] == 255);
+        cMemoryStream again(file);
+        direct.loadIco(again, 65536, 20);
+        TESTS_ASSERT(direct.imageWidth == 32);
+        cMemoryStream limited(file);
+        TESTS_EXCEPTION(direct.loadIco(limited, 255));
+        TESTS_ASSERT(direct.imageWidth == 32);
+        cMemoryStream cut(cBuffer(file.getBuffer(), 40));
+        TESTS_EXCEPTION(direct.loadIco(cut));
+        // One whose data is not where it says is passed over.
+        file.getBuffer()[6 + 16 + 12 + 3] = 0x7f;
+        TESTS_ASSERT(cICOImage::decode(file, image, 65536) && image.imageWidth == 32);
+        // A PNG file is an image of an icon too.
+        const cBuffer png(pngFixture, sizeof(pngFixture));
+        const uint32 one = 1, depth = 32;
+        TESTS_ASSERT(cICOImage::decode(icon(&png, &one, &depth, 1), image, 2));
+        TESTS_ASSERT(image.imageWidth == 1 && image.imageHeight == 2);
     }
 
     // A 17 x 19 red VP8 frame with the same alpha gradient in both encodings.
@@ -255,6 +379,7 @@ public:
         checkStreams();
         checkFilters();
         const uint8 rgba[] = {255, 0, 0, 255, 0, 0, 255, 128};
+        testIcons();
         check(cBuffer(pngFixture, sizeof(pngFixture)), true);
         cBuffer lossless(webpFixture, sizeof(webpFixture));
         check(lossless, true);
