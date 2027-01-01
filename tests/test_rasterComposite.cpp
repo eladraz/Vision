@@ -464,6 +464,14 @@ void test_anchors()
     // DIV_UN8(127, 255) = 127, the source becomes 127; alpha = 127 + 0x80 = 0xFF.
     TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_SATURATE, 0xFFFFFFFF, 0x80000000), 0xFF7F7F7F, ANCHOR_TOL);
 
+    // Hue, saturation, color and luminosity of (200, 30, 60) on (40, 160, 90), worked out with fractions
+    // from the W3C formulas. Luminosity weighs red, green and blue by 0.3, 0.59 and 0.11, so that these
+    // colours tell whether red and blue are taken for each other.
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_HSL_HUE, 0xFFC81E3C, 0xFF28A05A), 0xFFC64E63, ANCHOR_TOL);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_HSL_SATURATION, 0xFFC81E3C, 0xFF28A05A), 0xFF08B24F, ANCHOR_TOL);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_HSL_COLOR, 0xFFC81E3C, 0xFF28A05A), 0xFFE83E5C, ANCHOR_TOL);
+    TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_HSL_LUMINOSITY, 0xFFC81E3C, 0xFF28A05A), 0xFF08803A, ANCHOR_TOL);
+
     // Blend modes (premultiplied W3C form). Difference of white on white is black; of white on black, white.
     TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFFFFFFFF), 0xFF000000, ANCHOR_TOL);
     TESTS_ASSERT_NEAR_PIXEL(pixelOf(RASTER_PICT_DIFFERENCE, 0xFFFFFFFF, 0xFF000000), 0xFFFFFFFF, ANCHOR_TOL);

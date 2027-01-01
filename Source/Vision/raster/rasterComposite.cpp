@@ -354,9 +354,10 @@ double separableBlend(RasterPictOp op, double cb, double cs)
     }
 }
 
+// The channels of a pixel are blue, green, red (see channelOf()), so the weight of red is the last.
 double lumD(const double* c)
 {
-    return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    return 0.11 * c[0] + 0.59 * c[1] + 0.3 * c[2];
 }
 
 double satD(const double* c)

@@ -153,7 +153,7 @@ double separableBlend(RasterPictOp op, double cb, double cs)
 
 double lumD(const double* c)
 {
-    return 0.3 * c[0] + 0.59 * c[1] + 0.11 * c[2];
+    return 0.11 * c[0] + 0.59 * c[1] + 0.3 * c[2];   // blue, green, red
 }
 
 double satD(const double* c)
