@@ -143,6 +143,11 @@ public:
     // Appends another path through a transform.
     void add(const cRasterPath& other, const cRasterMatrix& m);
 
+    // Appends a closed subpath of 'count' points which are already in device space. A polygon
+    // with a point which is not finite is not added. One which does not fit is cut off at
+    // MAX_POINTS, as lineTo() does.
+    void polygon(const cRasterPathPoint* points, uint32 count);
+
     uint32 getSubpathCount() const { return m_subpaths.getSize(); }
     const cRasterSubpath& getSubpath(uint32 index) const { return m_subpaths[index]; }
     uint32 getPointCount() const { return m_count; }

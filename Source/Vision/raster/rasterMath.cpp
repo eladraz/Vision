@@ -161,6 +161,29 @@ double rasterCos(double angle)
     return sine(angle, 1);
 }
 
+void rasterSinCos(double angle, double& sn, double& cs)
+{
+    // The same reduction as sine(), so that both results are those of rasterSin() and rasterCos().
+    if (!rasterFinite(angle))
+    {
+        sn = 0;
+        cs = 0;
+        return;
+    }
+    if (rasterAbs(angle) > 1e6)
+        angle = rasterFmod(angle, 2 * RASTER_PI);
+    const double count = rasterFloor(angle / (RASTER_PI / 2) + 0.5);
+    const double r = (angle - count * 1.57079632673412561417) - count * 6.07710050650619224932e-11;
+    const double a = sineSmall(r), b = cosineSmall(r);
+    switch ((int32)count & 3)
+    {
+    case 0: sn = a; cs = b; break;
+    case 1: sn = b; cs = -a; break;
+    case 2: sn = -a; cs = -b; break;
+    default: sn = -b; cs = a; break;
+    }
+}
+
 double rasterAtan2(double y, double x)
 {
     return rasterGradientAtan2(y, x);

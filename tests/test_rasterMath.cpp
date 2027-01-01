@@ -63,6 +63,36 @@ void test_sine()
     TESTS_ASSERT(rasterAbs(rasterSin(1e300)) <= 1 && rasterSin(1e308 * 10) == 0);
 }
 
+// The bits of a double, so that -0 and +0 are told apart.
+bool sameBits(double a, double b)
+{
+    uint64 x, y;
+    cOS::memcpy(&x, &a, sizeof(x));
+    cOS::memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
+// rasterSinCos() is rasterSin() and rasterCos(), to the bit, for every angle.
+void test_sincos_bits()
+{
+    for (int32 i = -20000; i <= 20000; i++)
+    {
+        const double a = i * 0.0137;
+        double s, c;
+        rasterSinCos(a, s, c);
+        TESTS_ASSERT(sameBits(s, rasterSin(a)) && sameBits(c, rasterCos(a)));
+    }
+    const double inf = 1e308 * 10;
+    const double angles[] = {1e6, 1e6 + 0.5, -3e7, 1e300, -1e300, 0, -0.0, inf, -inf, inf - inf,
+                             RASTER_PI / 2, RASTER_PI / 4, 1e-300, 2.5e15};
+    for (uint32 i = 0; i < sizeof(angles) / sizeof(angles[0]); i++)
+    {
+        double s, c;
+        rasterSinCos(angles[i], s, c);
+        TESTS_ASSERT(sameBits(s, rasterSin(angles[i])) && sameBits(c, rasterCos(angles[i])));
+    }
+}
+
 void test_rounding()
 {
     TESTS_ASSERT(rasterFloor(1.5) == 1 && rasterFloor(-1.5) == -2 && rasterFloor(-2) == -2);
@@ -100,6 +130,7 @@ public:
     virtual void test()
     {
         test_sine();
+        test_sincos_bits();
         test_rounding();
         test_arcs();
     }

@@ -43,6 +43,7 @@
 #include "Vision/raster/internal/rasterMath.h"
 #include "xStl/data/char.h"
 #include "xStl/utils/algorithm.h"
+#include "xStl/os/os.h"
 
 namespace {
 
@@ -554,6 +555,39 @@ void cRasterPath::add(const cRasterPath& other, const cRasterMatrix& m)
         if (open)
             m_subpaths[m_subpaths.getSize() - 1].closed = sub.closed;
     }
+}
+
+void cRasterPath::polygon(const cRasterPathPoint* points, uint32 count)
+{
+    if (count == 0 || m_count >= MAX_POINTS)
+        return;
+    for (uint32 i = 0; i < count; i++)
+        if (!finitePoint(points[i].x, points[i].y))
+            return;
+    const uint32 n = m_subpaths.getSize();
+    if (n == 0 || m_subpaths[n - 1].count != 1 || m_subpaths[n - 1].closed)
+        openSubpath(m_subpaths, m_count);
+    else
+    {
+        // A lone moveTo is replaced, as moveTo() does.
+        m_subpaths[n - 1].count = 0;
+        --m_count;
+    }
+    if (count > MAX_POINTS - m_count)
+        count = MAX_POINTS - m_count;
+    if (m_count + count > m_points.getSize())
+    {
+        uint32 size = 2 * m_points.getSize();
+        if (size < m_count + count)
+            size = m_count + count;
+        if (size > (uint32)MAX_POINTS)
+            size = (uint32)MAX_POINTS;
+        m_points.changeSize(size);
+    }
+    cOS::memcpy(m_points.getBuffer() + m_count, points, count * sizeof(cRasterPathPoint));
+    m_count += count;
+    m_subpaths[m_subpaths.getSize() - 1].count = count;
+    close();
 }
 
 void cRasterPath::svg(const cRasterMatrix& m, const char* data, uint32 length)

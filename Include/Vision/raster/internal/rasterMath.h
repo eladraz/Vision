@@ -70,6 +70,7 @@ double rasterFmod(double v, double m);
 double rasterSqrt(double v);              // 0 for v <= 0, infinity for infinity
 double rasterSin(double angle);
 double rasterCos(double angle);
+void rasterSinCos(double angle, double& sine, double& cosine);  // both, with one reduction
 double rasterAtan2(double y, double x);   // -pi..pi, 0 for (0, 0)
 double rasterAcos(double v);              // v is clamped to -1..1
 
