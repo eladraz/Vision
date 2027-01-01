@@ -56,7 +56,12 @@
 #include "Vision/raster/rasterTypes.h"
 #include "Vision/raster/rasterPolygon.h"
 
-// Largest distance in pixels of a chord from its curve.
+// Largest distance in pixels of a chord from its curve. The chords of a whole circle are within
+// it while the device radius is at most 169988 pixels: with 4096 chords the
+// sagitta is r (1 - cos(pi / 4096)), which is 0.05 at r = 169988.7. For a curve, the
+// chords are within it while the second differences of its control points (in pixels) are at
+// most 1.1e6: the chords are then 0.75 bend / n^2 deep, with n = 4096.
+// Beyond either limit the count of chords is capped at 4096, and the chords are deeper.
 const double RASTER_PATH_FLATNESS = 0.05;
 
 // An affine transform: x' = a x + c y + e, y' = b x + d y + f.
@@ -119,6 +124,9 @@ public:
     void bezierTo(const cRasterMatrix& m, double c1x, double c1y, double c2x, double c2y,
                   double x, double y);
     void close();
+    // Ends the current subpath without closing it, so that what is added next starts a new one.
+    // A subpath with no point yet takes the first point that follows.
+    void breakSubpath();
     void rect(const cRasterMatrix& m, double x, double y, double w, double h);
 
     // The radii are x and y of the top left, top right, bottom right and bottom left corner.
