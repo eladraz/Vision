@@ -79,6 +79,13 @@ const int64 RASTER_FAST_GRADIENT_MIN_SPAN = 128;
 // pixels (test_rasterComposite prints the maximum).
 const uint32 RASTER_FAST_COMPOSITE_MAX_ERROR = 4;
 
+// Soft shadows (rasterBlur.cpp). Each of the six box passes rounds its mean to 1/256 of a level,
+// so the blur before its last rounding is within 6 * 0.5 / 256 < 0.012 levels of the exact blur.
+// RASTER_FAST_BLUR_MAX_ERROR is that bound (0.02 with the margin) in levels of the exact blur, and
+// RASTER_FAST_BLUR_MAX_LEVELS is the bound after the last rounding to the nearest level: one level.
+const double RASTER_FAST_BLUR_MAX_ERROR = 0.02;
+const uint32 RASTER_FAST_BLUR_MAX_LEVELS = 1;
+
 /*
  * True when the library was compiled with VISION_FAST_MATH=1. The value comes from the
  * library object (rasterKernels.cpp), so a test binary compiled with a different

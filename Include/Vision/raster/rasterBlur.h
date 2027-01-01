@@ -54,6 +54,8 @@ int32 rasterBlurRadius(double sigma);
 
 // Blurs a mask of one byte per pixel in place. Outside of it the coverage is zero, so a
 // caller who wants the whole blur leaves room of 3 * rasterBlurRadius(sigma) on every side.
+// Each of the passes cuts at the edge of the mask, so coverage which leaves it does not come
+// back: the result is the whole blur only where the coverage lies that far inside the edge.
 // Throws EXCEPTION_OUT_OF_RANGE for a stride smaller than the width.
 void rasterBlur(uint8* bits, uint32 width, uint32 height, uint32 stride, double sigma);
 
