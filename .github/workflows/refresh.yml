@@ -1,0 +1,23 @@
+name: Refresh release-0.9 archives
+'on':
+  push:
+    branches: ['publish/0.9-refresh-972ee65489-f19ebba58f']
+permissions: {}
+jobs:
+  refresh:
+    if: >-
+      github.event.created && github.repository == 'eladraz/Vision' &&
+      github.event.repository.id == 1445231331 && github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify uploads and swap release assets
+        run: python3 -I refresh.py
+        env:
+          GH_TOKEN: ${{ github.token }}

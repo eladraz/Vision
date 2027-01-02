@@ -1,0 +1,21 @@
+{
+  "repo": "eladraz/Vision",
+  "id": 1445231331,
+  "tag": "release-0.9",
+  "tag_id": "3edb4063725d2aa19cf4ef34ecb05730238f00ad",
+  "commit": "972ee654897d4f7706f4a03e4b6dea592410287f",
+  "branch": "publish/0.9-refresh-972ee65489-f19ebba58f",
+  "release": 508002555,
+  "title": "Vision 0.9.0",
+  "before": {
+    "Vision-0.9.0.tar.gz": [
+      991639407,
+      "sha256:3658c9a2a91fcadb59b2121c88efce3d3cf0342f4808084610dc3f59c28b845e"
+    ]
+  },
+  "changes": {
+    "Vision-0.9.0.tar.gz": "sha256:13a384a71144d4e52c7794f2d9c35b3ea72004016d9ca3e10a449c24a4cb90a1"
+  },
+  "old_notes": "Portable C++ image codecs, geometry, rasterization and font rendering.\n\nThe source archive includes the native macOS F9 project.\n\nCompanion releases\n\n- [xStl](https://github.com/eladraz/xStl/releases/tag/release-0.9)\n\n## SHA-256\n\n```text\n3658c9a2a91fcadb59b2121c88efce3d3cf0342f4808084610dc3f59c28b845e  Vision-0.9.0.tar.gz\n```\n",
+  "notes": "Portable C++ image codecs, geometry, rasterization and font rendering.\n\nThe source archive includes the native macOS F9 project and unit test workspace.\n\nCompanion releases\n\n- [xStl](https://github.com/eladraz/xStl/releases/tag/release-0.9)\n\n## SHA-256\n\n```text\n13a384a71144d4e52c7794f2d9c35b3ea72004016d9ca3e10a449c24a4cb90a1  Vision-0.9.0.tar.gz\n```"
+}
