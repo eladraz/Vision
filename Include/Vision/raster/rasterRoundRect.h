@@ -66,6 +66,10 @@ public:
     // The same, each side moved outwards by 'by', its corners following.
     cRasterRoundRect grown(int32 by) const;
 
+    // The same with radii which fit: none below 0, and all scaled down together where two of one
+    // side are longer than it, as CSS does.
+    cRasterRoundRect fitted() const;
+
     // What is within borders of these widths, as the padding box is.
     cRasterRoundRect within(int32 above, int32 toRight, int32 below, int32 toLeft) const;
 
