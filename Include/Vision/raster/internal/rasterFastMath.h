@@ -86,6 +86,15 @@ const uint32 RASTER_FAST_COMPOSITE_MAX_ERROR = 4;
 const double RASTER_FAST_BLUR_MAX_ERROR = 0.02;
 const uint32 RASTER_FAST_BLUR_MAX_LEVELS = 1;
 
+// Ramps (rasterRamp.cpp). The fast build reads the colour of a place from a table of the
+// premultiplied colours at the places k / 2048, and only for a cell whose two stops have a
+// premultiplied difference of a channel (alpha included) at most their distance in cells. Then
+// the premultiplied colour changes by at most half a level over half a cell, and each colour is
+// rounded once, so it differs from the exact one by at most one level; the bound stated is two.
+// Cells with a hard edge, or a steeper segment, take the exact colour. The place itself is the
+// same number in both builds, so an edge lies where it does in the exact build.
+const uint32 RASTER_FAST_RAMP_MAX_LEVELS = 2;
+
 /*
  * True when the library was compiled with VISION_FAST_MATH=1. The value comes from the
  * library object (rasterKernels.cpp), so a test binary compiled with a different
