@@ -701,11 +701,11 @@ void test_hard_edges()
     for (uint32 g = 0; g < 2; ++g)
     {
         const double gap = g ? 3.0 / 2048 : 40.0 / 2048;
-        cRasterRampEntry near[3] = {cRasterRampEntry(0.25, argbOf(255, 255, 0, 0)),
+        cRasterRampEntry closeStops[3] = {cRasterRampEntry(0.25, argbOf(255, 255, 0, 0)),
                                     cRasterRampEntry(0.5, argbOf(255, 255, 0, 0)),
                                     cRasterRampEntry(0.5 + gap, argbOf(128, 0, 0, 255))};
         cRasterRamp steep;
-        steep.setEntries(near, 3);
+        steep.setEntries(closeStops, 3);
         steep.kind = RASTER_RAMP_LINEAR;
         steep.x = 0; steep.y = 0; steep.x1 = W; steep.y1 = 0;
         for (uint32 i = 0; i < W * H * 4; ++i)

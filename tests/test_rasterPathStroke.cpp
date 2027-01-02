@@ -61,7 +61,7 @@ double geomTol()
     return rasterFastMathEnabled() ? 1e-6 : 1e-9;
 }
 
-bool near(double a, double b, double tol)
+bool nearValue(double a, double b, double tol)
 {
     return rasterAbs(a - b) <= tol;
 }
@@ -164,19 +164,19 @@ void test_caps()
     const cRasterPath path = polyline(cRasterMatrix(), xy, 2);
 
     cRasterPath butt = outlineOf(path, makePen(4, RASTER_CAP_BUTT));
-    TESTS_ASSERT(near(areaOf(butt, 64, 64), 160, 0.4));
+    TESTS_ASSERT(nearValue(areaOf(butt, 64, 64), 160, 0.4));
     cRasterRect b = butt.getBounds(cRasterRect(0, 0, 64, 64));
     TESTS_ASSERT(b.left == 10 && b.top == 18 && b.right == 50 && b.bottom == 22);
 
     cRasterPath square = outlineOf(path, makePen(4, RASTER_CAP_SQUARE));
-    TESTS_ASSERT(near(areaOf(square, 64, 64), 176, 0.4));
+    TESTS_ASSERT(nearValue(areaOf(square, 64, 64), 176, 0.4));
     b = square.getBounds(cRasterRect(0, 0, 64, 64));
     TESTS_ASSERT(b.left == 8 && b.top == 18 && b.right == 52 && b.bottom == 22);
 
     // Two half discs of radius 2, each a fan of chords, added to the 40 x 4 body.
     cRasterPath round = outlineOf(path, makePen(4, RASTER_CAP_ROUND));
-    TESTS_ASSERT(near(areaOf(round, 64, 64), 160 + 2 * roundCapArea(2), 0.4));
-    TESTS_ASSERT(near(roundCapArea(2), RASTER_PI * 4 / 2, 0.2));
+    TESTS_ASSERT(nearValue(areaOf(round, 64, 64), 160 + 2 * roundCapArea(2), 0.4));
+    TESTS_ASSERT(nearValue(roundCapArea(2), RASTER_PI * 4 / 2, 0.2));
     b = round.getBounds(cRasterRect(0, 0, 64, 64));
     TESTS_ASSERT(b.left == 8 && b.right >= 52 && b.right <= 53);
 }
@@ -189,16 +189,16 @@ void test_joins()
     const cRasterPath path = polyline(cRasterMatrix(), corner, 3);
     // The L has an outer square corner of 2 x 2 beyond the bevel's cut of 2: 320 with the
     // miter and 318 with the bevel.
-    TESTS_ASSERT(near(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_MITER, 1.415)),
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_MITER, 1.415)),
                              64, 64), 320, 0.4));
-    TESTS_ASSERT(near(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_MITER, 1.41)),
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_MITER, 1.41)),
                              64, 64), 318, 0.4));
-    TESTS_ASSERT(near(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_BEVEL, 10)),
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_BEVEL, 10)),
                              64, 64), 318, 0.4));
     // The round join is the quarter disc of the corner, less the bevel's triangle of area 2.
     const uint32 n = cRasterPath::segments(2, RASTER_PI / 2);
     const double quarter = (n / 2.0) * 4 * rasterSin(RASTER_PI / 2 / n);
-    TESTS_ASSERT(near(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_ROUND)),
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(path, makePen(4, RASTER_CAP_BUTT, RASTER_JOIN_ROUND)),
                              64, 64), 318 + quarter - 2, 0.4));
 
     // Sharp corner: a turn of 160 degrees, so the interior angle is 20 degrees. With a width of 4
@@ -240,7 +240,7 @@ void test_closed_rect()
             TESTS_ASSERT(out.getSubpath(s).closed);
         }
     // The ring is 12 x 8 outside and 8 x 4 inside.
-    TESTS_ASSERT(near(areaOf(out, 32, 32), 96 - 32, 0.4));
+    TESTS_ASSERT(nearValue(areaOf(out, 32, 32), 96 - 32, 0.4));
     TESTS_ASSERT(!out.contains(15, 13, RASTER_WINDING));
     TESTS_ASSERT(out.contains(10, 13, RASTER_WINDING));
     TESTS_ASSERT(!out.contains(8.5, 13, RASTER_WINDING));
@@ -360,7 +360,7 @@ void test_opposite_pieces()
     TESTS_ASSERT(polygonCount(out) == 2);
     TESTS_ASSERT(out.contains(10, 4.5, RASTER_WINDING));
     // The line is 20 by 2 whichever way it runs: the pieces are not added or cancelled.
-    TESTS_ASSERT(near(areaOf(out, 32, 8), 40, 0.4));
+    TESTS_ASSERT(nearValue(areaOf(out, 32, 8), 40, 0.4));
 }
 
 // A mirrored transform gives the same figure as the mirror image of the device path.
@@ -377,7 +377,7 @@ void test_mirror()
     const cRasterStroke pen = makePen(4, RASTER_CAP_ROUND, RASTER_JOIN_ROUND);
     const cRasterPath a = outlineOf(under, pen, mirror);
     const cRasterPath b = outlineOf(mirrored, pen);
-    TESTS_ASSERT(near(areaOf(a, 128, 128), areaOf(b, 128, 128), 0.01));
+    TESTS_ASSERT(nearValue(areaOf(a, 128, 128), areaOf(b, 128, 128), 0.01));
     for (uint32 y = 0; y < 64; y += 3)
         for (uint32 x = 0; x < 128; x += 3)
         {
@@ -474,11 +474,11 @@ void test_outside_and_clip()
 {
     const double xy[4] = {-50, 5, -10, 5};
     cRasterPath off = polyline(cRasterMatrix(), xy, 2);
-    TESTS_ASSERT(near(areaOf(outlineOf(off, makePen(2)), 20, 20), 0, 0.01));
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(off, makePen(2)), 20, 20), 0, 0.01));
     const double crossing[4] = {-10, 5, 10, 5};
     cRasterPath cross = polyline(cRasterMatrix(), crossing, 2);
     // Only the part from x = 0 to 10 lies in the 20 x 20 image: 10 by 2.
-    TESTS_ASSERT(near(areaOf(outlineOf(cross, makePen(2)), 20, 20), 20, 0.4));
+    TESTS_ASSERT(nearValue(areaOf(outlineOf(cross, makePen(2)), 20, 20), 20, 0.4));
 }
 
 // The outline is appended to what it already holds.
@@ -791,7 +791,7 @@ void test_polygon()
     p.moveTo(cRasterMatrix(), 50, 50);
     p.polygon(square, 4);
     TESTS_ASSERT(p.getSubpath(0).count == 4 && p.getSubpath(0).closed && p.getSubpath(0).first == 0);
-    TESTS_ASSERT(near(areaOf(p, 16, 16), 100, 0.01));
+    TESTS_ASSERT(nearValue(areaOf(p, 16, 16), 100, 0.01));
 
     const double inf = 1e308 * 10;
     const cRasterPathPoint bad[3] = {cRasterPathPoint(0, 0), cRasterPathPoint(inf, 1),

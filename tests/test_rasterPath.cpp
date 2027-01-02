@@ -468,9 +468,9 @@ void test_round_rect()
     TESTS_ASSERT(p.contains(10, 5, RASTER_WINDING));
     TESTS_ASSERT(p.contains(19, 9, RASTER_WINDING) == false);
     // Radii which fit are kept as they are.
-    const double small[8] = {2, 2, 2, 2, 2, 2, 2, 2};
+    const double radii2[8] = {2, 2, 2, 2, 2, 2, 2, 2};
     cRasterPath q;
-    q.roundRect(id, 0, 0, 20, 10, small);
+    q.roundRect(id, 0, 0, 20, 10, radii2);
     TESTS_ASSERT(q.contains(0.2, 0.2, RASTER_WINDING) == false);
     TESTS_ASSERT(q.contains(2.5, 2.5, RASTER_WINDING));
     // The subpath after the rounded rectangle starts at its corner (x, y), not at the end of
@@ -617,9 +617,9 @@ void test_add()
     TESTS_ASSERT(r.getPointCount() == 2 && r.getPoint(0).x == 0 && r.getPoint(0).y == 1);
     TESTS_ASSERT(r.getPoint(1).x == 0 && r.getPoint(1).y == 2);
     // Points which leave the plane are dropped, and the subpath stays.
-    cRasterPath far;
-    far.add(line, cRasterMatrix(1e308 * 10, 0, 0, 1, 0, 0));
-    TESTS_ASSERT(far.getPointCount() == 0);
+    cRasterPath distant;
+    distant.add(line, cRasterMatrix(1e308 * 10, 0, 0, 1, 0, 0));
+    TESTS_ASSERT(distant.getPointCount() == 0);
     // A path added to itself doubles its subpaths, and keeps its points.
     cRasterPath self;
     self.rect(id, 0, 0, 2, 2);
@@ -897,11 +897,11 @@ void test_arc_end_large()
 void test_bounds_clamp()
 {
     const cRasterMatrix id;
-    cRasterPath far;
-    far.moveTo(id, 1e300, 0);
-    far.lineTo(id, 1e300, 5);
-    TESTS_ASSERT(far.getBounds(cRasterRect(0, 0, 64, 64)).isEmpty());
-    TESTS_ASSERT(far.getBounds(cRasterRect(0, 0, 64, 64)) == cRasterRect());
+    cRasterPath distant;
+    distant.moveTo(id, 1e300, 0);
+    distant.lineTo(id, 1e300, 5);
+    TESTS_ASSERT(distant.getBounds(cRasterRect(0, 0, 64, 64)).isEmpty());
+    TESTS_ASSERT(distant.getBounds(cRasterRect(0, 0, 64, 64)) == cRasterRect());
     cRasterPath farNeg;
     farNeg.moveTo(id, -1e300, -1e300);
     farNeg.lineTo(id, -1e299, -1e299);
@@ -1121,11 +1121,11 @@ void test_gaps()
 
     // Arcs: a radius too small for its chord is made large enough (a half circle here), a
     // negative radius is its absolute value, and a rotation beyond a whole turn is the same.
-    cRasterPath small = svgPath("M0 0 A1 1 0 0 1 100 0");
-    TESTS_ASSERT(small.getPoint(small.getPointCount() - 1).x == 100);
-    TESTS_ASSERT(small.getPoint(small.getPointCount() - 1).y == 0);
-    for (uint32 i = 0; i < small.getPointCount(); i++)
-        TESTS_ASSERT(rasterAbs(dist(small.getPoint(i).x, small.getPoint(i).y, 50, 0) - 50) <=
+    cRasterPath shortArc = svgPath("M0 0 A1 1 0 0 1 100 0");
+    TESTS_ASSERT(shortArc.getPoint(shortArc.getPointCount() - 1).x == 100);
+    TESTS_ASSERT(shortArc.getPoint(shortArc.getPointCount() - 1).y == 0);
+    for (uint32 i = 0; i < shortArc.getPointCount(); i++)
+        TESTS_ASSERT(rasterAbs(dist(shortArc.getPoint(i).x, shortArc.getPoint(i).y, 50, 0) - 50) <=
                      1e-6);
     TESTS_ASSERT(samePath(svgPath("M0 0 A-5 -5 0 0 1 100 0"), svgPath("M0 0 A5 5 0 0 1 100 0"),
                           geomTol()));

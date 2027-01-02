@@ -122,8 +122,8 @@ void test_grown_within_span_indent()
     TESTS_ASSERT(big.left == 8 && big.top == 8 && big.right == 22 && big.bottom == 22);
     TESTS_ASSERT(big.rx[0] == 7 && big.ry[3] == 7 && big.rx[1] == 0);
     // Negative growth shrinks the radii and keeps them at least zero.
-    const cRasterRoundRect small = grown.grown(-7);
-    TESTS_ASSERT(small.rx[0] == 0 && small.left == 17);
+    const cRasterRoundRect shrunk = grown.grown(-7);
+    TESTS_ASSERT(shrunk.rx[0] == 0 && shrunk.left == 17);
     // Indent: a row at the top of a quarter ellipse is further in than one near its middle.
     TESTS_ASSERT(cRasterRoundRect::indent(20, 10, 10) == 0);
     TESTS_ASSERT(cRasterRoundRect::indent(20, 10, 0) > cRasterRoundRect::indent(20, 10, 5));

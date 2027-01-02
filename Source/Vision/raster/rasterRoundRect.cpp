@@ -170,15 +170,15 @@ double curveAt(double a, double b, double w)
 // curve is V(t) = b - (b / a) sqrt(t (2a - t)), from b at t = 0 to 0 at t = a, and inside is below it.
 double cornerCover(double a, double b, double u, double v)
 {
-    const double near = rasterMin(rasterMax(curveAt(a, b, v + 1), u), u + 1);
-    const double far = rasterMin(rasterMax(curveAt(a, b, v), u), u + 1);
-    double cover = u + 1 - far;
-    if (far > near)
+    const double nearEdge = rasterMin(rasterMax(curveAt(a, b, v + 1), u), u + 1);
+    const double farEdge = rasterMin(rasterMax(curveAt(a, b, v), u), u + 1);
+    double cover = u + 1 - farEdge;
+    if (farEdge > nearEdge)
     {
         // With t = s * s the integrand (v + 1 - V(t)) * 2s is smooth, and three Gauss points are
-        // enough over [sqrt(near), sqrt(far)].
+        // enough over [sqrt(nearEdge), sqrt(farEdge)].
         const double kNode = 0.7745966692414834;   // sqrt(3 / 5)
-        const double lo = rasterSqrt(near), hi = rasterSqrt(far);
+        const double lo = rasterSqrt(nearEdge), hi = rasterSqrt(farEdge);
         const double mid = (lo + hi) / 2, half = (hi - lo) / 2;
         const double node[3] = {mid - half * kNode, mid, mid + half * kNode};
         const double weight[3] = {5.0 / 9, 8.0 / 9, 5.0 / 9};
@@ -483,15 +483,15 @@ void addCurves(const cGeom& g, bool tucked, i64 y, cRowCuts& c)
             c.addRange(bl.x0, bl.x1);
             continue;
         }
-        // The pixels [u, u + 1) of the row with u + 1 <= near are outside, and those with u >= far
+        // The pixels [u, u + 1) of the row with u + 1 <= nearEdge are outside, and those with u >= farEdge
         // are inside: u is the distance from the outer side, and v the distance of the row from the
         // top edge (or the bottom one).
         const bool top = (k == 0 || k == 1), left = (k == 0 || k == 3);
         const double a = (double)g.rx[k], b = (double)g.ry[k];
         const double v = top ? (double)(y - g.t) : (double)(g.b - 1 - y);
-        const double near = curveAt(a, b, v + 1), far = curveAt(a, b, v);
-        const i64 u0 = (i64)rasterMax(0, rasterFloor(near) - 1);
-        const i64 u1 = (i64)rasterMin(a, rasterFloor(far) + 2);
+        const double nearEdge = curveAt(a, b, v + 1), farEdge = curveAt(a, b, v);
+        const i64 u0 = (i64)rasterMax(0, rasterFloor(nearEdge) - 1);
+        const i64 u1 = (i64)rasterMin(a, rasterFloor(farEdge) + 2);
         if (u1 <= u0)
             continue;
         if (left)

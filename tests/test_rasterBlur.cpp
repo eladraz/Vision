@@ -862,15 +862,15 @@ public:
         checkSamePage(many, want);
         // Two clips at opposite corners, far apart: each is computed on its own.
         cRasterRect corners[2] = { cRasterRect(0, 0, 20, 20), cRasterRect(290, 55, 320, 80) };
-        cPage far(w, h, background);
-        image = far.image();
+        cPage distant(w, h, background);
+        image = distant.image();
         image.setClip(corners, 2);
         rasterShadow(image, shape, NULL, 20, 0xC0102030);
         for (uint32 y = 0; y < h; y++)
             for (uint32 x = 0; x < w; x++)
             {
                 const bool inside = (x < 20 && y < 20) || (x >= 290 && y >= 55);
-                TESTS_ASSERT_EQUAL(far.at(x, y), inside ? want.at(x, y) : background);
+                TESTS_ASSERT_EQUAL(distant.at(x, y), inside ? want.at(x, y) : background);
             }
     }
 
