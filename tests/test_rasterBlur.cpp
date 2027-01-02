@@ -234,6 +234,213 @@ void tripleCounts(uint32 r, cArray<uint64>& c)
 
 } // namespace
 
+// ---- Shadows: the page painted whole, in strips, and against the definition ----
+
+const int32 INT_LOW = -2147483647 - 1;
+const int32 INT_HIGH = 2147483647;
+
+cRasterRoundRect roundBox(int32 l, int32 t, int32 r, int32 b, int32 radius)
+{
+    cRasterRoundRect s;
+    s.left = l;
+    s.top = t;
+    s.right = r;
+    s.bottom = b;
+    for (int i = 0; i < 4; i++)
+        s.rx[i] = s.ry[i] = radius;
+    return s;
+}
+
+cRasterRoundRect shiftedBy(const cRasterRoundRect& s, int32 dx, int32 dy)
+{
+    cRasterRoundRect m = s;
+    m.left += dx;
+    m.right += dx;
+    m.top += dy;
+    m.bottom += dy;
+    return m;
+}
+
+// The colour premultiplied, as rasterShadow() composes it (full coverage).
+uint32 premultipliedOf(uint32 argb)
+{
+    const uint32 a = argb >> 24, r = (argb >> 16) & 255, g = (argb >> 8) & 255, b = argb & 255;
+    return (a << 24) | (((r * a + 127) / 255) << 16) | (((g * a + 127) / 255) << 8) |
+           ((b * a + 127) / 255);
+}
+
+// A page of 0xAARRGGBB pixels.
+class cPage
+{
+public:
+    cPage(uint32 w, uint32 h, uint32 colour) : m_w(w), m_h(h)
+    {
+        m_px.changeSize(w * h, false);
+        for (uint32 i = 0; i < w * h; i++)
+            m_px[i] = colour;
+    }
+    uint32 width() const { return m_w; }
+    uint32 height() const { return m_h; }
+    uint32& at(uint32 x, uint32 y) { return m_px[y * m_w + x]; }
+    uint32 at(uint32 x, uint32 y) const { return m_px[y * m_w + x]; }
+    cRasterCompImage image()
+    {
+        return cRasterCompImage::makeImage((uint8*)m_px.getBuffer(), m_w, m_h, (int32)(m_w * 4),
+                                           RASTER_COMP_A8R8G8B8);
+    }
+private:
+    cArray<uint32> m_px;
+    uint32 m_w, m_h;
+};
+
+// The shadow as the definition: the coverage of the whole shape with room of 3r on every side,
+// blurred whole, times what the hole does not cover, composited once with OVER.
+void wholeShadow(cPage& page, const cRasterRoundRect& shape, const cRasterRoundRect* hole,
+                 double sigma, uint32 argb)
+{
+    const uint32 spread = 3 * rasterBlurRadius(sigma);
+    const uint32 w = page.width(), h = page.height();
+    const uint32 sw = w + 2 * spread, sh = h + 2 * spread;
+    cArray<uint8> cover;
+    cover.changeSize(sw * sh, false);
+    for (uint32 i = 0; i < sw * sh; i++)
+        cover[i] = 0;
+    cRasterCompImage room = cRasterCompImage::makeImage(cover.getBuffer(), sw, sh, (int32)sw,
+                                                        RASTER_COMP_A8);
+    cRasterRoundRect::fill(room, shiftedBy(shape, spread, spread), NULL, 0xFFFFFFFF, false);
+    rasterBlur(cover.getBuffer(), sw, sh, sw, sigma);
+
+    cArray<uint8> hole_, mask;
+    hole_.changeSize(w * h, false);
+    mask.changeSize(w * h, false);
+    for (uint32 i = 0; i < w * h; i++)
+        hole_[i] = 0;
+    if (hole)
+    {
+        cRasterCompImage holeImage = cRasterCompImage::makeImage(hole_.getBuffer(), w, h, (int32)w,
+                                                                 RASTER_COMP_A8);
+        cRasterRoundRect::fill(holeImage, *hole, NULL, 0xFFFFFFFF, false);
+    }
+    for (uint32 y = 0; y < h; y++)
+        for (uint32 x = 0; x < w; x++)
+        {
+            const uint32 b = cover[(y + spread) * sw + x + spread];
+            const uint32 k = hole_[y * w + x];
+            mask[y * w + x] = (uint8)((b * (255 - k) + 127) / 255);
+        }
+    cRasterCompImage src = cRasterCompImage::makeSolid(premultipliedOf(argb));
+    cRasterCompImage m = cRasterCompImage::makeImage(mask.getBuffer(), w, h, (int32)w,
+                                                     RASTER_COMP_A8);
+    cRasterCompImage dst = page.image();
+    rasterComposite(RASTER_PICT_OVER, src, 0, 0, &m, 0, 0, dst, 0, 0, w, h);
+}
+
+// The inner shadow as the definition: the coverage of the shape times 1 - the blur of the opening.
+void wholeInnerShadow(cPage& page, const cRasterRoundRect& shape, const cRasterRoundRect& inner,
+                      double sigma, uint32 argb)
+{
+    const uint32 spread = 3 * rasterBlurRadius(sigma);
+    const uint32 w = page.width(), h = page.height();
+    const uint32 sw = w + 2 * spread, sh = h + 2 * spread;
+    cArray<uint8> open, edge, mask;
+    open.changeSize(sw * sh, false);
+    for (uint32 i = 0; i < sw * sh; i++)
+        open[i] = 0;
+    cRasterCompImage room = cRasterCompImage::makeImage(open.getBuffer(), sw, sh, (int32)sw,
+                                                        RASTER_COMP_A8);
+    cRasterRoundRect::fill(room, shiftedBy(inner, spread, spread), NULL, 0xFFFFFFFF, false);
+    rasterBlur(open.getBuffer(), sw, sh, sw, sigma);
+    edge.changeSize(w * h, false);
+    mask.changeSize(w * h, false);
+    for (uint32 i = 0; i < w * h; i++)
+        edge[i] = 0;
+    cRasterCompImage edgeImage = cRasterCompImage::makeImage(edge.getBuffer(), w, h, (int32)w,
+                                                             RASTER_COMP_A8);
+    cRasterRoundRect::fill(edgeImage, shape, NULL, 0xFFFFFFFF, false);
+    for (uint32 y = 0; y < h; y++)
+        for (uint32 x = 0; x < w; x++)
+        {
+            const uint32 b = open[(y + spread) * sw + x + spread];
+            const uint32 s = edge[y * w + x];
+            mask[y * w + x] = (uint8)((s * (255 - b) + 127) / 255);
+        }
+    cRasterCompImage src = cRasterCompImage::makeSolid(premultipliedOf(argb));
+    cRasterCompImage m = cRasterCompImage::makeImage(mask.getBuffer(), w, h, (int32)w,
+                                                     RASTER_COMP_A8);
+    cRasterCompImage dst = page.image();
+    rasterComposite(RASTER_PICT_OVER, src, 0, 0, &m, 0, 0, dst, 0, 0, w, h);
+}
+
+void checkSamePage(const cPage& a, const cPage& b)
+{
+    TESTS_ASSERT_EQUAL(a.width(), b.width());
+    TESTS_ASSERT_EQUAL(a.height(), b.height());
+    for (uint32 y = 0; y < a.height(); y++)
+        for (uint32 x = 0; x < a.width(); x++)
+            TESTS_ASSERT_EQUAL(a.at(x, y), b.at(x, y));
+}
+
+// Five strips of uneven heights, which cover the page.
+void stripsOf(uint32 w, uint32 h, cRasterRect rects[5])
+{
+    const uint32 cuts[6] = { 0, 7, 30, 31, 60, h };
+    for (uint32 i = 0; i < 5; i++)
+        rects[i] = cRasterRect(0, (int32)cuts[i], (int32)w, (int32)cuts[i + 1]);
+}
+
+// Shadow of a shape on a page of the given background: whole, all strips at once, and one strip
+// after another, must all equal the definition.
+void checkShadowWholeAndStrips(const cRasterRoundRect& shape, const cRasterRoundRect* hole,
+                               double sigma, uint32 argb, uint32 w = 120, uint32 h = 90)
+{
+    const uint32 background = 0xFF405060;
+    cPage want(w, h, background);
+    wholeShadow(want, shape, hole, sigma, argb);
+
+    cPage whole(w, h, background);
+    cRasterCompImage image = whole.image();
+    rasterShadow(image, shape, hole, sigma, argb);
+    checkSamePage(whole, want);
+
+    cRasterRect rects[5];
+    stripsOf(w, h, rects);
+    cPage strips(w, h, background);
+    image = strips.image();
+    image.setClip(rects, 5);
+    rasterShadow(image, shape, hole, sigma, argb);
+    checkSamePage(strips, want);
+
+    cPage one(w, h, background);
+    image = one.image();
+    for (uint32 i = 0; i < 5; i++)
+    {
+        image.setClip(&rects[i], 1);
+        rasterShadow(image, shape, hole, sigma, argb);
+    }
+    checkSamePage(one, want);
+}
+
+void checkInnerWholeAndStrips(const cRasterRoundRect& shape, const cRasterRoundRect& inner,
+                              double sigma, uint32 argb, uint32 w = 120, uint32 h = 90)
+{
+    const uint32 background = 0xFF405060;
+    cPage want(w, h, background);
+    wholeInnerShadow(want, shape, inner, sigma, argb);
+
+    cPage whole(w, h, background);
+    cRasterCompImage image = whole.image();
+    rasterInnerShadow(image, shape, inner, sigma, argb);
+    checkSamePage(whole, want);
+
+    cRasterRect rects[5];
+    stripsOf(w, h, rects);
+    cPage strips(w, h, background);
+    image = strips.image();
+    image.setClip(rects, 5);
+    rasterInnerShadow(image, shape, inner, sigma, argb);
+    checkSamePage(strips, want);
+}
+
 class cTestRasterBlur : public cTestObject
 {
 public:
@@ -247,6 +454,16 @@ public:
         testStrideAndPadding();
         testSigmaLimits();
         testArguments();
+        testShadowWholeAndStrips();
+        testShadowDefinition();
+        testShadowExtremes();
+        testShadowAlphaAndClip();
+        testInnerShadow();
+        testShadowRadii();
+        testRadiusZeroWithHole();
+        testShadowHugeBox();
+        testShadowPill();
+        testShadowManyClips();
     }
 
     void testRadius()
@@ -418,6 +635,243 @@ public:
         TESTS_EXCEPTION(rasterBlur(bits, 10, 10, 9, 3.0));
         // width * height must not wrap in 32 bits: 2^32 cells is too many.
         TESTS_EXCEPTION(rasterBlur(bits, 65536, 65536, 65536, 3.0));
+    }
+
+    void testShadowWholeAndStrips()
+    {
+        const uint32 argb = 0xC0102030;
+        checkShadowWholeAndStrips(roundBox(20, 15, 100, 70, 12), NULL, 4, argb);
+        checkShadowWholeAndStrips(roundBox(20, 15, 100, 70, 12), NULL, 20, 0xFF000000);
+        checkShadowWholeAndStrips(roundBox(20, 15, 100, 70, 0), NULL, 2, argb);
+        checkShadowWholeAndStrips(roundBox(-30, 40, 200, 300, 8), NULL, 6, argb);
+        checkShadowWholeAndStrips(roundBox(10, 10, 20, 12, 2), NULL, 128, argb);
+        // The hole: where it is covered, the shadow is left out.
+        const cRasterRoundRect hole = roundBox(35, 30, 85, 55, 6);
+        checkShadowWholeAndStrips(roundBox(20, 15, 100, 70, 12), &hole, 3, argb);
+        const cRasterRoundRect overhang = roundBox(50, 40, 140, 60, 0);
+        checkShadowWholeAndStrips(roundBox(20, 15, 100, 70, 12), &overhang, 5, argb);
+        // Long straight sides, so that the middle is stretched: the strips start inside it.
+        const cRasterRoundRect middleHole = roundBox(60, 40, 150, 120, 10);
+        checkShadowWholeAndStrips(roundBox(-20, -50, 300, 300, 4), NULL, 3, argb, 200, 160);
+        checkShadowWholeAndStrips(roundBox(-20, -50, 300, 300, 4), &middleHole, 3, argb, 200, 160);
+        checkShadowWholeAndStrips(roundBox(-20, -50, 300, 300, 30), &middleHole, 4, argb, 200, 160);
+    }
+
+    void testInnerShadow()
+    {
+        const uint32 argb = 0xFF102030;
+        const cRasterRoundRect shape = roundBox(10, 8, 110, 80, 14);
+        checkInnerWholeAndStrips(shape, roundBox(30, 28, 90, 60, 8), 4, argb);
+        checkInnerWholeAndStrips(shape, roundBox(30, 28, 90, 60, 0), 12, 0x80405060);
+        checkInnerWholeAndStrips(shape, roundBox(-50, -50, 300, 300, 0), 3, argb);
+        checkInnerWholeAndStrips(roundBox(-20, -50, 300, 300, 4), roundBox(60, 40, 150, 120, 10), 3,
+                                 argb, 200, 160);
+        checkInnerWholeAndStrips(roundBox(-20, -50, 300, 300, 4), roundBox(60, 40, 150, 120, 10), 3,
+                                 argb, 200, 160);
+        // sigma 0: the shape without the opening.
+        cPage a(120, 90, 0), b(120, 90, 0);
+        cRasterCompImage ia = a.image(), ib = b.image();
+        const cRasterRoundRect opening = roundBox(30, 28, 90, 60, 8);
+        rasterInnerShadow(ia, shape, opening, 0, argb);
+        cRasterRoundRect::fill(ib, shape, &opening, argb, false);
+        checkSamePage(a, b);
+    }
+
+    // The shadow of a box is the product of the one dimensional weights of the definition.
+    void testShadowDefinition()
+    {
+        const uint32 w = 200, h = 200, r = 3, n = 2 * r + 1;
+        cPage page(w, h, 0);
+        cRasterCompImage image = page.image();
+        rasterShadow(image, roundBox(50, 50, 150, 150, 0), NULL, 3.0, 0xFF000000);
+        cArray<uint64> c;
+        tripleCounts(r, c);
+        const double d = (double)n * n * n;
+        // The weight of the offset dx for a box of the cells 50..149 in the row of the pixel x.
+        for (uint32 y = 40; y < 160; y += 3)
+            for (uint32 x = 40; x < 160; x += 3)
+            {
+                double gx = 0, gy = 0;
+                for (int32 j = 50; j < 150; j++)
+                {
+                    const int32 dx = (int32)x - j, dy = (int32)y - j;
+                    if (dx >= -3 * (int32)r && dx <= 3 * (int32)r)
+                        gx += c.getBuffer()[dx + 3 * r] / d;
+                    if (dy >= -3 * (int32)r && dy <= 3 * (int32)r)
+                        gy += c.getBuffer()[dy + 3 * r] / d;
+                }
+                const double v = 255.0 * gx * gy;
+                TESTS_ASSERT(levelMatches((uint8)(page.at(x, y) >> 24), v));
+            }
+    }
+
+    void testShadowExtremes()
+    {
+        const uint32 w = 40, h = 30, argb = 0xFF336699;
+        // A box of the whole int32 range covers the page: every pixel is the colour.
+        cPage all(w, h, 0);
+        cRasterCompImage image = all.image();
+        rasterShadow(image, roundBox(INT_LOW, INT_LOW, INT_HIGH, INT_HIGH, 0), NULL, 5.0, argb);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < w; x++)
+                TESTS_ASSERT_EQUAL(all.at(x, y), argb);
+        // Boxes beyond either end of the range show nothing.
+        cPage left(w, h, 0x12345678), right(w, h, 0x12345678);
+        image = left.image();
+        rasterShadow(image, roundBox(INT_LOW, INT_LOW, INT_LOW + 20, INT_HIGH, 0), NULL, 5.0, argb);
+        image = right.image();
+        rasterShadow(image, roundBox(INT_HIGH - 20, INT_LOW, INT_HIGH, INT_HIGH, 0), NULL, 5.0, argb);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < w; x++)
+            {
+                TESTS_ASSERT_EQUAL(left.at(x, y), 0x12345678u);
+                TESTS_ASSERT_EQUAL(right.at(x, y), 0x12345678u);
+            }
+        // Huge corners, and a box whose left edge is inside the page: it must not fail, and the
+        // interior beyond the reach of the blur is the colour.
+        cPage huge(w, h, 0);
+        image = huge.image();
+        rasterShadow(image, roundBox(INT_LOW, INT_LOW, INT_HIGH, INT_HIGH, INT_HIGH), NULL, 7.0, argb);
+        cPage edge(w, h, 0);
+        image = edge.image();
+        rasterShadow(image, roundBox(10, 5, INT_HIGH, INT_HIGH, 0), NULL, 2.0, argb);
+        for (uint32 y = 11; y < h; y++)
+            for (uint32 x = 16; x < w; x++)
+                TESTS_ASSERT_EQUAL(edge.at(x, y), argb);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < 4; x++)
+                TESTS_ASSERT_EQUAL(edge.at(x, y), 0u);
+    }
+
+    void testShadowAlphaAndClip()
+    {
+        const uint32 w = 60, h = 40;
+        // A colour of alpha 0x80: the full coverage of a box shows the premultiplied colour.
+        cPage half(w, h, 0);
+        cRasterCompImage image = half.image();
+        rasterShadow(image, roundBox(INT_LOW, INT_LOW, INT_HIGH, INT_HIGH, 0), NULL, 3.0,
+                     0x80336699);
+        TESTS_ASSERT_EQUAL(half.at(30, 20), premultipliedOf(0x80336699));
+        // Several disjoint rectangles: the pixels outside them are left alone, the others are the
+        // whole shadow.
+        cRasterRect clip[2] = { cRasterRect(0, 0, 25, 40), cRasterRect(30, 5, 60, 30) };
+        const cRasterRoundRect shape = roundBox(10, 8, 50, 35, 9);
+        cPage whole(w, h, 0x11223344), some(w, h, 0x11223344);
+        image = whole.image();
+        rasterShadow(image, shape, NULL, 3.0, 0xC0102030);
+        image = some.image();
+        image.setClip(clip, 2);
+        rasterShadow(image, shape, NULL, 3.0, 0xC0102030);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < w; x++)
+            {
+                const bool inside = (x < 25) || (x >= 30 && x < 60 && y >= 5 && y < 30);
+                if (inside) {
+                    TESTS_ASSERT_EQUAL(some.at(x, y), whole.at(x, y));
+                } else {
+                    TESTS_ASSERT_EQUAL(some.at(x, y), 0x11223344u);
+                }
+            }
+    }
+
+    // Four different radii, the largest not at the first corner, across and down, on a long shape.
+    void testShadowRadii()
+    {
+        cRasterRoundRect shape = roundBox(10, 8, 410, 268, 0);
+        const int32 rx[4] = { 4, 30, 12, 7 }, ry[4] = { 9, 6, 25, 11 };
+        for (int i = 0; i < 4; i++)
+        {
+            shape.rx[i] = rx[i];
+            shape.ry[i] = ry[i];
+        }
+        checkShadowWholeAndStrips(shape, NULL, 3, 0xC0102030, 440, 280);
+        // A long hole whose straight part differs from the shape's.
+        cRasterRoundRect hole = roundBox(30, 60, 390, 130, 8);
+        hole.ry[2] = 20;
+        checkShadowWholeAndStrips(shape, &hole, 3, 0xC0102030, 440, 280);
+        checkInnerWholeAndStrips(shape, hole, 3, 0xC0102030, 440, 280);
+    }
+
+    // Without a blur the shadow is the shape less the hole; where both are the same box, nothing shows.
+    void testRadiusZeroWithHole()
+    {
+        const uint32 w = 60, h = 40, background = 0xFF405060;
+        const cRasterRoundRect shape = roundBox(5, 5, 50, 30, 6);
+        const cRasterRoundRect hole = roundBox(15, 12, 40, 25, 3);
+        cPage a(w, h, background), b(w, h, background);
+        cRasterCompImage ia = a.image(), ib = b.image();
+        rasterShadow(ia, shape, &hole, 0, 0xC0102030);
+        cRasterRoundRect::fill(ib, shape, &hole, 0xC0102030, false);
+        checkSamePage(a, b);
+        cPage c(w, h, background);
+        cRasterCompImage ic = c.image();
+        rasterShadow(ic, shape, &shape, 0, 0xFF102030);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < w; x++)
+                TESTS_ASSERT_EQUAL(c.at(x, y), background);
+    }
+
+    // The huge box of int32 coordinates and radii: its corner is far away, and the pixel (0, 0) lies
+    // outside of it, so its shadow is zero; the straight part is the colour.
+    void testShadowHugeBox()
+    {
+        const uint32 w = 120, h = 120, background = 0;
+        cRasterRoundRect shape = roundBox(-292893200, -292893200, 1707106800, 1707106800, 1000000000);
+        cPage page(w, h, background);
+        cRasterCompImage image = page.image();
+        rasterShadow(image, shape, NULL, 1.5, 0xFF202020);
+        TESTS_ASSERT_EQUAL(page.at(0, 0), background);
+        TESTS_ASSERT_EQUAL(page.at(100, 100), 0xFF202020u);
+        TESTS_ASSERT_EQUAL(page.at(119, 119), 0xFF202020u);
+        // (0, 119) lies 57 pixels inside the corner arc, so it is the colour too.
+        TESTS_ASSERT_EQUAL(page.at(0, 119), 0xFF202020u);
+
+        // Reflect the same circle across the centre of the first 64 pixels.
+        shape = roundBox(-1707106736, -1707106736, 292893264, 292893264, 1000000000);
+        cPage mirror(64, 64, background);
+        cRasterCompImage reflected = mirror.image();
+        rasterShadow(reflected, shape, NULL, 1.5, 0xFF202020);
+        for (uint32 y = 0; y < 64; ++y)
+            for (uint32 x = 0; x < 64; ++x)
+                TESTS_ASSERT_EQUAL(mirror.at(x, y), page.at(63 - x, 63 - y));
+    }
+
+    // A pill: its radius is far larger than its height, and is fitted to it before anything else.
+    void testShadowPill()
+    {
+        checkShadowWholeAndStrips(roundBox(10, 10, 1010, 40, 9999), NULL, 3, 0xC0102030, 1030, 64);
+        checkInnerWholeAndStrips(roundBox(10, 10, 1010, 40, 9999), roundBox(30, 20, 990, 30, 9999),
+                                 3, 0xC0102030, 1030, 64);
+    }
+
+    // Many clips: the parts of the page are one or several, and the pixels are the same either way.
+    void testShadowManyClips()
+    {
+        const uint32 w = 320, h = 80, background = 0xFF405060;
+        const cRasterRoundRect shape = roundBox(20, 10, 300, 60, 10);
+        cPage want(w, h, background);
+        wholeShadow(want, shape, NULL, 20, 0xC0102030);
+        cArray<cRasterRect> clips;
+        clips.changeSize(40, false);
+        for (uint32 i = 0; i < 40; i++)
+            clips[i] = cRasterRect((int32)(i * 8), 0, (int32)(i * 8 + 8), (int32)h);
+        cPage many(w, h, background);
+        cRasterCompImage image = many.image();
+        image.setClip(clips.getBuffer(), 40);
+        rasterShadow(image, shape, NULL, 20, 0xC0102030);
+        checkSamePage(many, want);
+        // Two clips at opposite corners, far apart: each is computed on its own.
+        cRasterRect corners[2] = { cRasterRect(0, 0, 20, 20), cRasterRect(290, 55, 320, 80) };
+        cPage far(w, h, background);
+        image = far.image();
+        image.setClip(corners, 2);
+        rasterShadow(image, shape, NULL, 20, 0xC0102030);
+        for (uint32 y = 0; y < h; y++)
+            for (uint32 x = 0; x < w; x++)
+            {
+                const bool inside = (x < 20 && y < 20) || (x >= 290 && y >= 55);
+                TESTS_ASSERT_EQUAL(far.at(x, y), inside ? want.at(x, y) : background);
+            }
     }
 
     // Return the name of the module

@@ -61,7 +61,9 @@ void rasterBlur(uint8* bits, uint32 width, uint32 height, uint32 stride, double 
 
 // Draws the shadow of a shape (already moved and grown) in a colour, 0xAARRGGBB and not
 // premultiplied, except where 'hole' (may be NULL) lies. Only what the clip of 'dst' shows is
-// computed.
+// computed. When sigma gives no blur (radius 0), the shadow is cRasterRoundRect::fill() of the
+// shape with the hole: the shape's coverage less the hole's, so where both are the same box
+// nothing shows.
 void rasterShadow(cRasterCompImage& dst, const cRasterRoundRect& shape,
                   const cRasterRoundRect* hole, double sigma, uint32 argb);
 
