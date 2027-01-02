@@ -594,8 +594,8 @@ public:
     // sigma 0, negative and NaN make no blur; infinity is the largest blur.
     void testSigmaLimits()
     {
-        const double inf = 1.0 / 0.0;
-        const double nan = 0.0 / 0.0;
+        const double inf = 1e308 * 10;
+        const double nan = inf - inf;
         const uint32 w = 30, h = 20;
         cArray<uint8> original, bits, largest;
         original.changeSize(w * h, false);

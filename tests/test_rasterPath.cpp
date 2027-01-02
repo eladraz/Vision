@@ -487,7 +487,7 @@ void test_round_rect()
     cRasterPath r;
     r.roundRect(id, 0, 0, 20, 10, odd);
     TESTS_ASSERT(r.isEmpty());
-    const double nan = 0.0 / 0.0;
+    const double nan = inf - inf;
     const double odd2[8] = {1, 1, 1, nan, 1, 1, 1, 1};
     cRasterPath r2;
     r2.roundRect(id, 0, 0, 20, 10, odd2);
@@ -710,7 +710,7 @@ void test_bounds()
 void test_hostile_numbers()
 {
     const cRasterMatrix id;
-    const double nan = 0.0 / 0.0, inf = 1e308 * 10;
+    const double inf = 1e308 * 10, nan = inf - inf;
     cRasterPath p;
     p.moveTo(id, nan, 0);
     p.lineTo(id, inf, 0);
