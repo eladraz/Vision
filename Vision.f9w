@@ -1,0 +1,7 @@
+f9-workspace 1
+member "xStl" "../xStl/xStl.f9"
+member "Vision" "Vision.f9"
+member "VisionTests" "tests/VisionTests.f9"
+startup "VisionTests.vision_tests"
+depend "Vision.Vision" "xStl.xStl"
+depend "VisionTests.vision_tests" "Vision.Vision"
