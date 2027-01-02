@@ -185,7 +185,7 @@ uint32 fetch(const cRasterCompImage& img, int64 x, int64 y)
     uint32 iy = 0;
     if (!mapCoordinate(x, img.getWidth(), img.getRepeat(), ix))
         return 0;
-    if (!mapCoordinate(y, img.getHeight(), img.getRepeat(), iy))
+    if (!mapCoordinate(y, img.getHeight(), img.getRepeatY(), iy))
         return 0;
     return readImage(img, ix, iy);
 }
@@ -768,10 +768,23 @@ uint32 bilinearSample(const cRasterCompImage& img, int64 x1, int64 y1)
     int64 iy = y1 >> 16;
     uint32 dx = (uint32)((x1 >> 9) & 127);
     uint32 dy = (uint32)((y1 >> 9) & 127);
-    uint32 p00 = fetch(img, ix, iy);
-    uint32 p10 = fetch(img, ix + 1, iy);
-    uint32 p01 = fetch(img, ix, iy + 1);
-    uint32 p11 = fetch(img, ix + 1, iy + 1);
+    // Inside the picture none of the four neighbours needs repeat handling.
+    uint32 p00, p10, p01, p11;
+    if (ix >= 0 && iy >= 0 && ix + 1 < img.getWidth() && iy + 1 < img.getHeight())
+    {
+        const uint32 x = (uint32)ix, y = (uint32)iy;
+        p00 = readImage(img, x, y);
+        p10 = readImage(img, x + 1, y);
+        p01 = readImage(img, x, y + 1);
+        p11 = readImage(img, x + 1, y + 1);
+    }
+    else
+    {
+        p00 = fetch(img, ix, iy);
+        p10 = fetch(img, ix + 1, iy);
+        p01 = fetch(img, ix, iy + 1);
+        p11 = fetch(img, ix + 1, iy + 1);
+    }
     uint32 w00 = (128 - dx) * (128 - dy);
     uint32 w10 = dx * (128 - dy);
     uint32 w01 = (128 - dx) * dy;
@@ -1253,6 +1266,7 @@ cRasterCompImage::cRasterCompImage() :
     m_solidValue(0),
     m_format(RASTER_COMP_A8R8G8B8),
     m_repeat(RASTER_COMP_REPEAT_NONE),
+    m_repeatY(RASTER_COMP_REPEAT_NONE),
     m_filter(RASTER_COMP_FILTER_NEAREST),
     m_gradient(RASTER_COMP_GRADIENT_NONE),
     m_extendBefore(true),
@@ -1367,8 +1381,15 @@ cRasterCompImage cRasterCompImage::makeImage(uint8* bits,
     img.m_height = height;
     img.m_stride = stride;
     img.m_format = format;
-    img.m_repeat = repeat;
+    img.setRepeat(repeat);
     return img;
+}
+
+uint32 cRasterCompImage::sampleBuffer(int32 x, int32 y) const
+{
+    if (m_filter == RASTER_COMP_FILTER_BILINEAR)
+        return bilinearSample(*this, (int64)x - FIX_ONE / 2, (int64)y - FIX_ONE / 2);
+    return fetch(*this, x >> 16, y >> 16);
 }
 
 cRasterCompImage cRasterCompImage::fromSurface(cRasterSurface& surface)

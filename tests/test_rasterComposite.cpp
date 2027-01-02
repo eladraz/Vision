@@ -526,6 +526,17 @@ void test_anchors()
     const uint32 expect[6] = { 1, 2, 3, 3, 2, 1 };
     for (uint32 x = 0; x < 6; x++)
         TESTS_ASSERT(dstBytes[4 * x] == expect[x]);
+
+    // The last column is excluded even when the rows wrap. A bilinear sample
+    // on its outside edge mixes the last pixel with transparent black.
+    srcRow.setRepeat(RASTER_COMP_REPEAT_NONE, RASTER_COMP_REPEAT_NORMAL);
+    TESTS_ASSERT(srcRow.sampleBuffer(2 << 16, -65536) == 0xff000003);
+    TESTS_ASSERT(srcRow.sampleBuffer(3 << 16, -65536) == 0);
+    srcRow.setFilter(RASTER_COMP_FILTER_BILINEAR);
+    TESTS_ASSERT(srcRow.sampleBuffer(3 << 16, 65536) == 0x7f000001);
+    srcRow.setRepeat(RASTER_COMP_REPEAT_NORMAL, RASTER_COMP_REPEAT_NONE);
+    TESTS_ASSERT(srcRow.sampleBuffer(-32768, 32768) == 0xff000003);
+    TESTS_ASSERT(srcRow.sampleBuffer(-32768, 98304) == 0);
 }
 
 ////////////////////////////////////////////////////////////////////////////

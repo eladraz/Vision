@@ -427,8 +427,13 @@ public:
     // Marks the image as a component-alpha mask (the format must be A8R8G8B8).
     void setComponentAlpha(bool enabled) { m_componentAlpha = enabled; }
 
-    // Sets the repeat mode (sources and masks).
-    void setRepeat(RasterCompRepeat repeat) { m_repeat = repeat; }
+    // A buffer may wrap along only one axis. Gradients use the first mode for their parameter.
+    void setRepeat(RasterCompRepeat repeat) { m_repeat = m_repeatY = repeat; }
+    void setRepeat(RasterCompRepeat x, RasterCompRepeat y) { m_repeat = x; m_repeatY = y; }
+
+    // Sample a buffer at a source point in 16.16, after mapping to image space.
+    // Applies the filter and repeat modes, without a second transform.
+    uint32 sampleBuffer(int32 x, int32 y) const;
 
     bool isSolid() const { return m_solid; }
     bool isComponentAlpha() const { return m_componentAlpha; }
@@ -437,6 +442,7 @@ public:
     uint32 getHeight() const { return m_height; }
     RasterCompFormat getFormat() const { return m_format; }
     RasterCompRepeat getRepeat() const { return m_repeat; }
+    RasterCompRepeat getRepeatY() const { return m_repeatY; }
 
     // The clip rectangle list (valid when hasClip()).
     const cArray<cRasterRect>& getClip() const { return m_clip; }
@@ -460,7 +466,7 @@ private:
     int32 m_stride;
     uint32 m_solidValue;
     RasterCompFormat m_format;
-    RasterCompRepeat m_repeat;
+    RasterCompRepeat m_repeat, m_repeatY;
     RasterCompFilter m_filter;
     RasterCompGradient m_gradient;
     bool m_extendBefore;
